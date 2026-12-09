@@ -48,6 +48,7 @@ label.btn{display:inline-flex;align-items:center}
 .status.err{color:var(--red)}
 .hint{font-size:14px;color:var(--mut);margin:10px 0 0}
 img.prev{display:block;max-width:100%;max-height:240px;margin:12px auto 0;border-radius:10px}
+.pr{font-size:18px;margin-top:6px}.pr b{font-size:13px;color:var(--mut);font-weight:600;margin-right:6px}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;width:0;background:var(--red)}
 </style>
 </head>
@@ -74,7 +75,7 @@ img.prev{display:block;max-width:100%;max-height:240px;margin:12px auto 0;border
 </section>
 
 <section id="p-txt" hidden>
-  <p class="lead">한국어를 입력하면 일본어로 번역합니다. 재생을 눌러야 소리가 나옵니다.</p>
+  <p class="lead">한국어를 입력하면 일본어로 번역하고 한글 발음도 적어 줍니다. 재생을 눌러야 소리가 나옵니다.</p>
   <textarea id="txtIn" placeholder="예) 화장실은 어디에 있나요?"></textarea>
   <div class="row"><button class="btn" id="txtBtn">일본어로 번역</button><button class="btn alt" id="txtClr">지우기</button></div>
   <div class="status" id="txtSt"></div>
@@ -113,12 +114,55 @@ async function translate(text,sl,tl){
     if(!r.ok)throw 0;const j=await r.json();
     const parts=j[0].filter(x=>x[0]!=null);const out=parts.map(x=>x[0]).join('');
     const rm=j[0].find(x=>x[0]==null&&x[2]);
-    return{text:out,roman:rm?rm[2]:''};
+    const rom=rm&&rm[2]&&/^[\x20-\x7e\u00c0-\u024f]+$/.test(rm[2])?rm[2]:'';
+    return{text:out,roman:rom};
   }catch(e){
     const r=await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${sl}|${tl}`);
     if(!r.ok)throw new Error('번역 서버에 연결하지 못했습니다');
     const j=await r.json();return{text:j.responseData.translatedText,roman:''};
   }
+}
+
+/* 로마자 → 한글 발음 */
+function romajiToHangul(src){
+  const CH={g:0,kk:1,n:2,d:3,tt:4,r:5,m:6,b:7,pp:8,s:9,ss:10,'':11,j:12,cc:13,ch:14,k:15,t:16,p:17,h:18};
+  const V={a:0,e:5,o:8,u:13,eu:18,i:20,ya:2,yu:17,yo:12,ye:7,wa:9};
+  const mk=(i,v,f)=>String.fromCharCode(0xAC00+(i*21+v)*28+f);
+  const LONG={'ā':'a-','ī':'i-','ū':'u-','ē':'e-','ō':'o-','â':'a-','î':'i-','û':'u-','ê':'e-','ô':'o-'};
+  const word=w=>{
+    w=w.toLowerCase().replace(/[āīūēōâîûêô]/g,c=>LONG[c]);
+    const out=[];let i=0;
+    const push=(on,vk)=>{const med=out.some(x=>typeof x==='object');let c=on;
+      if(med&&(on==='k'||on==='t')&&vk[0]!=='y')c=on+on;
+      out.push({i:CH[c],v:V[vk],f:0})};
+    const last=()=>{for(let k=out.length-1;k>=0;k--)if(typeof out[k]==='object')return out[k];return null};
+    while(i<w.length){
+      const r=w.slice(i);let m;
+      if(r[0]==='-'){out.push('-');i++;continue}
+      if(r[0]==="'"){i++;continue}
+      // small tsu: doubled consonant or tch
+      if(/^([kstpgbdzjfhcmr])\1/.test(r)&&r[0]!=='n'||/^tch/.test(r)){const L=last();if(L&&!L.f)L.f=19;i++;continue}
+      // syllabic n
+      if(r[0]==='n'&&!/^n[aiueoy]/.test(r)){const L=last();if(L&&!L.f)L.f=4;else out.push('ㄴ');i++;continue}
+      if(m=r.match(/^(sh|ch|j)([aiueo])/)){const on=m[1]==='sh'?'s':m[1];const vv=m[2];
+        const vk=vv==='i'?'i':vv==='e'?'ye':(m[1]==='sh'?'y'+vv:vv);push(on,vk==='yu'||vk==='ya'||vk==='yo'||vk==='ye'?vk:vk);i+=m[0].length;continue}
+      if(m=r.match(/^ts([aiueo])/)){push('ss',m[1]==='u'?'eu':m[1]);i+=m[0].length;continue}
+      if(m=r.match(/^([kgnhbpmr])y([auoe])/)){push(m[1],'y'+m[2]);i+=m[0].length;continue}
+      if(m=r.match(/^y([auoe])/)){push('','y'+m[1]);i+=m[0].length;continue}
+      if(m=r.match(/^w([aiueo])/)){push('',m[1]==='a'?'wa':m[1]);i+=m[0].length;continue}
+      if(m=r.match(/^f([aiueo])/)){push('h',m[1]);i+=m[0].length;continue}
+      if(m=r.match(/^v([aiueo])/)){push('b',m[1]);i+=m[0].length;continue}
+      if(m=r.match(/^([kgsztdnhbpmr])([aiueo])/)){let on=m[1],v=m[2];
+        if(on==='z')on='j'; if(on==='s'&&v==='i')v='i';
+        if(v==='u'&&(m[1]==='s'||m[1]==='z'))v='eu';
+        if(on==='t'&&v==='u')v='eu';
+        push(on,v);i+=2;continue}
+      if(m=r.match(/^[aiueo]/)){push('',m[0]);i++;continue}
+      out.push(r[0]);i++;
+    }
+    return out.map(x=>typeof x==='object'?mk(x.i,x.v,x.f):x).join('');
+  };
+  return src.replace(/[A-Za-zāīūēōâîûêô'\-]+/g,word);
 }
 
 /* speech output */
@@ -179,7 +223,7 @@ $('txtBtn').onclick=async()=>{
     const r=await translate(text,'ko','ja');st('txtSt','');
     $('txtOut').innerHTML=`<div class="row"><button class="btn" id="play">▶ 재생</button></div>
       <p class="hint">스피커로 들려주려면: 제어 센터 → AirPlay 아이콘에서 출력을 <b>iPhone</b>으로 바꾼 뒤 재생. 다 들려주면 다시 <b>AirPods</b>로.</p>
-      <div class="log"><div class="item"><div class="s">${esc(text)}</div><div class="t" lang="ja">${esc(r.text)}</div>${r.roman?`<div class="s">${esc(r.roman)}</div>`:''}</div></div>`;
+      <div class="log"><div class="item"><div class="s">${esc(text)}</div><div class="t" lang="ja">${esc(r.text)}</div>${r.roman?`<div class="pr"><b>한글 발음</b> ${esc(romajiToHangul(r.roman))}</div><div class="s">${esc(r.roman)}</div>`:'<div class="s">발음 정보를 받지 못했습니다.</div>'}</div></div>`;
     $('play').onclick=()=>{if(!speak(r.text,'ja'))st('txtSt','이 브라우저는 소리 내어 읽기를 지원하지 않습니다.',true)};
   }catch(e){st('txtSt','번역 실패: '+e.message,true)}
   $('txtBtn').disabled=false;
