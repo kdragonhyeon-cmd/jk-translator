@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1f3a60">
+<title>일본어 번역기</title>
+<style>
+:root{--bg:#f4f1ea;--card:#fff;--ink:#161b26;--mut:#5b6476;--ind:#1f3a60;--on:#fff;--red:#d7261e;--line:#e3ddd0}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1724;--card:#18233a;--ink:#eef1f7;--mut:#a6b0c4;--ind:#8fb0e0;--on:#0f1724;--line:#2a3854}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Apple SD Gothic Neo","Hiragino Sans","Noto Sans KR",sans-serif;-webkit-text-size-adjust:100%}
+.wrap{max-width:680px;margin:0 auto;padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+header{display:flex;align-items:center;gap:12px;margin:6px 0 14px}
+.sun{width:38px;height:38px;border-radius:50%;background:var(--red);flex:none}
+h1{font-size:26px;line-height:1.1;margin:0;font-weight:800}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;background:var(--ind);padding:6px;border-radius:14px 14px 0 0}
+.tabs button{border:0;border-radius:10px;min-height:46px;font:600 16px inherit;font-family:inherit;background:transparent;color:var(--on)}
+.tabs button[aria-selected=true]{background:var(--card);color:var(--ink)}
+.card{background:var(--card);border:1px solid var(--line);border-top:0;border-radius:0 0 14px 14px;padding:18px}
+[hidden]{display:none!important}
+.lead{margin:0 0 14px;color:var(--mut);font-size:15px}
+.seg{display:flex;border:1px solid var(--line);border-radius:999px;padding:3px;margin-bottom:12px}
+.seg button{flex:1;border:0;background:none;color:var(--ink);border-radius:999px;min-height:40px;font:600 14px inherit;font-family:inherit}
+.seg button[aria-pressed=true]{background:var(--ind);color:var(--on)}
+.center{display:flex;flex-direction:column;align-items:center;gap:10px}
+.disc{width:150px;height:150px;border-radius:50%;border:0;background:var(--red);color:#fff;font:800 20px inherit;font-family:inherit;box-shadow:0 10px 22px -10px rgba(215,38,30,.7)}
+.disc.on{background:var(--ind);color:var(--on);animation:p 1.4s ease-in-out infinite}
+@keyframes p{50%{box-shadow:0 0 0 14px rgba(31,58,96,.18)}}
+@media(prefers-reduced-motion:reduce){.disc.on{animation:none}}
+label.chk{display:flex;align-items:center;gap:8px;font-size:15px;min-height:44px}
+label.chk input{width:22px;height:22px}
+.live{min-height:28px;color:var(--mut);text-align:center;font-size:17px}
+.log{display:grid;gap:8px;margin-top:12px}
+.item{border:1px solid var(--line);border-left:5px solid var(--red);border-radius:10px;padding:10px 12px;background:var(--bg)}
+.item .s{font-size:15px;color:var(--mut)}
+.item .t{font-size:20px;line-height:1.45;font-weight:600}
+.item button{float:right;margin-left:8px}
+textarea{width:100%;min-height:100px;font:16px/1.5 inherit;font-family:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.btn{border:0;border-radius:10px;min-height:46px;padding:0 18px;font:600 16px inherit;font-family:inherit;background:var(--red);color:#fff}
+.btn.alt{background:transparent;color:var(--ind);border:1.5px solid var(--ind)}
+.btn.sm{min-height:38px;padding:0 12px;font-size:14px;background:var(--ind);color:var(--on)}
+.btn:disabled{opacity:.5}
+label.btn{display:inline-flex;align-items:center}
+.status{min-height:22px;margin-top:10px;color:var(--mut);font-size:14px;text-align:center}
+.status.err{color:var(--red)}
+.hint{font-size:14px;color:var(--mut);margin:10px 0 0}
+img.prev{display:block;max-width:100%;max-height:240px;margin:12px auto 0;border-radius:10px}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;width:0;background:var(--red)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><div class="sun"></div><h1>일본어 ⇄ 한국어</h1></header>
+<div class="tabs">
+  <button data-p="mic" aria-selected="true">🎙 음성</button>
+  <button data-p="txt" aria-selected="false">⌨ 텍스트</button>
+  <button data-p="cam" aria-selected="false">📷 카메라</button>
+</div>
+<div class="card">
+
+<section id="p-mic">
+  <div class="seg"><button id="dJK" aria-pressed="true">일본어 → 한국어</button><button id="dKJ" aria-pressed="false">한국어 → 일본어</button></div>
+  <p class="lead" id="micLead">시작을 누르면 계속 듣고, 문장이 끝날 때마다 번역해서 글자로 보여주고 소리로 읽어 줍니다.</p>
+  <div class="center">
+    <button class="disc" id="micBtn">듣기 시작</button>
+    <label class="chk"><input type="checkbox" id="say" checked> 번역을 소리로 듣기</label>
+  </div>
+  <div class="live" id="live"></div>
+  <div class="status" id="micSt"></div>
+  <div class="log" id="micLog"></div>
+</section>
+
+<section id="p-txt" hidden>
+  <p class="lead">한국어를 입력하면 일본어로 번역합니다. 재생을 눌러야 소리가 나옵니다.</p>
+  <textarea id="txtIn" placeholder="예) 화장실은 어디에 있나요?"></textarea>
+  <div class="row"><button class="btn" id="txtBtn">일본어로 번역</button><button class="btn alt" id="txtClr">지우기</button></div>
+  <div class="status" id="txtSt"></div>
+  <div id="txtOut"></div>
+</section>
+
+<section id="p-cam" hidden>
+  <p class="lead">사진 속 일본어를 읽어 한국어로 번역합니다. 처음 한 번은 글자 인식 데이터를 받느라 시간이 걸립니다.</p>
+  <div class="row">
+    <label class="btn">📷 사진 찍기<input id="camIn" type="file" accept="image/*" capture="environment" hidden></label>
+    <label class="btn alt">앨범에서 고르기<input id="galIn" type="file" accept="image/*" hidden></label>
+  </div>
+  <img class="prev" id="prev" alt="" hidden>
+  <div class="bar" id="bar" hidden><i id="barI"></i></div>
+  <div class="status" id="camSt"></div>
+  <div id="camOut"></div>
+</section>
+</div>
+<p class="hint">번역은 Google 번역(무료 공개 주소)을 사용합니다. 음성 인식·읽기는 휴대폰 자체 기능을 사용합니다.</p>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const st=(id,m,e)=>{$(id).textContent=m||'';$(id).classList.toggle('err',!!e)};
+
+/* tabs */
+const tabs=[...document.querySelectorAll('.tabs button')];
+tabs.forEach(b=>b.addEventListener('click',()=>{tabs.forEach(x=>x.setAttribute('aria-selected',x===b));['mic','txt','cam'].forEach(k=>$('p-'+k).hidden=k!==b.dataset.p)}));
+
+/* translate */
+async function translate(text,sl,tl){
+  try{
+    const r=await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&dt=rm&q=${encodeURIComponent(text)}`);
+    if(!r.ok)throw 0;const j=await r.json();
+    const parts=j[0].filter(x=>x[0]!=null);const out=parts.map(x=>x[0]).join('');
+    const rm=j[0].find(x=>x[0]==null&&x[2]);
+    return{text:out,roman:rm?rm[2]:''};
+  }catch(e){
+    const r=await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${sl}|${tl}`);
+    if(!r.ok)throw new Error('번역 서버에 연결하지 못했습니다');
+    const j=await r.json();return{text:j.responseData.translatedText,roman:''};
+  }
+}
+
+/* speech output */
+const synth=window.speechSynthesis;
+function voiceFor(lang){const vs=synth?synth.getVoices():[];return vs.find(v=>v.lang.replace('_','-').toLowerCase().startsWith(lang))}
+if(synth&&synth.onvoiceschanged!==undefined)synth.onvoiceschanged=()=>{};
+function speak(text,lang,onEnd){
+  if(!synth){onEnd&&onEnd();return false}
+  const u=new SpeechSynthesisUtterance(text);u.lang=lang==='ja'?'ja-JP':'ko-KR';const v=voiceFor(lang);if(v)u.voice=v;
+  u.onend=u.onerror=()=>onEnd&&onEnd();synth.speak(u);return true;
+}
+function unlockSpeech(){if(synth&&!unlockSpeech.done){unlockSpeech.done=1;const u=new SpeechSynthesisUtterance(' ');u.volume=0;synth.speak(u)}}
+
+/* live voice */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let dir='jk',rec=null,active=false,speaking=false;
+function setDir(d){dir=d;$('dJK').setAttribute('aria-pressed',d==='jk');$('dKJ').setAttribute('aria-pressed',d==='kj');if(active){stop();start()}}
+$('dJK').onclick=()=>setDir('jk');$('dKJ').onclick=()=>setDir('kj');
+if(!SR){st('micSt','이 브라우저는 음성 인식을 지원하지 않습니다. 아이폰은 Safari, 안드로이드는 Chrome에서 열어 주세요.',true);$('micBtn').disabled=true}
+function start(){
+  unlockSpeech();
+  rec=new SR();rec.lang=dir==='jk'?'ja-JP':'ko-KR';rec.continuous=true;rec.interimResults=true;
+  rec.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal){const t=r[0].transcript.trim();if(t)handle(t)}else interim+=r[0].transcript}$('live').textContent=interim};
+  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){active=false;ui();st('micSt','마이크 권한이 꺼져 있습니다. 설정에서 이 브라우저의 마이크와 음성 인식을 허용해 주세요.',true)}};
+  rec.onend=()=>{if(active&&!speaking){try{rec.start()}catch(e){}}};
+  try{rec.start();active=true;st('micSt','듣는 중…')}catch(e){st('micSt','음성 인식을 시작하지 못했습니다.',true)}
+  ui();
+}
+function stop(){active=false;try{rec&&rec.stop()}catch(e){}$('live').textContent='';st('micSt','');ui()}
+function ui(){$('micBtn').textContent=active?'멈춤':'듣기 시작';$('micBtn').classList.toggle('on',active)}
+$('micBtn').onclick=()=>active?stop():start();
+
+const queue=[];
+async function handle(src){
+  const sl=dir==='jk'?'ja':'ko',tl=dir==='jk'?'ko':'ja';
+  const box=document.createElement('div');box.className='item';
+  box.innerHTML=`<div class="s">${esc(src)}</div><div class="t">…</div>`;$('micLog').prepend(box);
+  try{
+    const r=await translate(src,sl,tl);
+    box.querySelector('.t').textContent=r.text;
+    const b=document.createElement('button');b.className='btn sm';b.textContent='🔊';b.onclick=()=>speak(r.text,tl);box.prepend(b);
+    if($('say').checked){queue.push([r.text,tl]);pump()}
+  }catch(e){box.querySelector('.t').textContent='번역 실패: '+e.message}
+}
+function pump(){
+  if(speaking||!queue.length)return;
+  const [t,l]=queue.shift();speaking=true;
+  /* 읽는 동안 듣기를 잠시 멈춰서 번역 음성을 다시 인식하지 않게 함 */
+  try{rec&&rec.stop()}catch(e){}
+  speak(t,l,()=>{speaking=false;if(queue.length)pump();else if(active){try{rec.start()}catch(e){}}});
+}
+
+/* text */
+$('txtBtn').onclick=async()=>{
+  const text=$('txtIn').value.trim();if(!text){st('txtSt','번역할 문장을 입력하세요.',true);return}
+  unlockSpeech();$('txtBtn').disabled=true;st('txtSt','번역 중…');$('txtOut').innerHTML='';
+  try{
+    const r=await translate(text,'ko','ja');st('txtSt','');
+    $('txtOut').innerHTML=`<div class="row"><button class="btn" id="play">▶ 재생</button></div>
+      <p class="hint">스피커로 들려주려면: 제어 센터 → AirPlay 아이콘에서 출력을 <b>iPhone</b>으로 바꾼 뒤 재생. 다 들려주면 다시 <b>AirPods</b>로.</p>
+      <div class="log"><div class="item"><div class="s">${esc(text)}</div><div class="t" lang="ja">${esc(r.text)}</div>${r.roman?`<div class="s">${esc(r.roman)}</div>`:''}</div></div>`;
+    $('play').onclick=()=>{if(!speak(r.text,'ja'))st('txtSt','이 브라우저는 소리 내어 읽기를 지원하지 않습니다.',true)};
+  }catch(e){st('txtSt','번역 실패: '+e.message,true)}
+  $('txtBtn').disabled=false;
+};
+$('txtClr').onclick=()=>{$('txtIn').value='';$('txtOut').innerHTML='';st('txtSt','')};
+
+/* camera (Tesseract.js) */
+let tessP=null;
+function loadTess(){return tessP||(tessP=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=ok;s.onerror=()=>{tessP=null;no(new Error('글자 인식 도구를 받지 못했습니다'))};document.head.appendChild(s)}))}
+async function onPhoto(e){
+  const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
+  $('camOut').innerHTML='';const url=URL.createObjectURL(f);$('prev').src=url;$('prev').hidden=false;
+  try{
+    st('camSt','글자 인식 준비 중…');await loadTess();$('bar').hidden=false;
+    const res=await Tesseract.recognize(url,'jpn',{logger:m=>{if(m.status==='recognizing text'){st('camSt','글자 읽는 중…');$('barI').style.width=Math.round(m.progress*100)+'%'}}});
+    $('bar').hidden=true;
+    const src=res.data.text.replace(/[ \t]+/g,'').replace(/\n{2,}/g,'\n').trim();
+    if(!src){st('camSt','사진에서 글자를 찾지 못했습니다.',true);return}
+    st('camSt','번역 중…');const r=await translate(src,'ja','ko');st('camSt','');
+    $('camOut').innerHTML=`<div class="log"><div class="item"><button class="btn sm" id="camSpk">🔊</button><div class="s" lang="ja">${esc(src)}</div><div class="t">${esc(r.text)}</div></div></div>`;
+    $('camSpk').onclick=()=>speak(r.text,'ko');
+  }catch(err){$('bar').hidden=true;st('camSt','실패: '+err.message,true)}
+}
+$('camIn').onchange=onPhoto;$('galIn').onchange=onPhoto;
+}
+</script>
+</body>
+</html>
