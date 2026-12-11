@@ -178,30 +178,59 @@ function unlockSpeech(){if(synth&&!unlockSpeech.done){unlockSpeech.done=1;const 
 
 /* live voice */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let dir='jk',rec=null,active=false,speaking=false;
-function setDir(d){dir=d;$('dJK').setAttribute('aria-pressed',d==='jk');$('dKJ').setAttribute('aria-pressed',d==='kj');if(active){stop();start()}}
+let dir='jk',rec=null,active=false,speaking=false,quietUntil=0,gen=0,silT=null,pending='',flush=()=>{},lastC='',lastAt=0;
+function setDir(d){dir=d;$('dJK').setAttribute('aria-pressed',d==='jk');$('dKJ').setAttribute('aria-pressed',d==='kj');if(active){stop(true);start()}}
 $('dJK').onclick=()=>setDir('jk');$('dKJ').onclick=()=>setDir('kj');
 if(!SR){st('micSt','이 브라우저는 음성 인식을 지원하지 않습니다. 아이폰은 Safari, 안드로이드는 Chrome에서 열어 주세요.',true);$('micBtn').disabled=true}
-function start(){
-  unlockSpeech();
-  rec=new SR();rec.lang=dir==='jk'?'ja-JP':'ko-KR';rec.continuous=true;rec.interimResults=true;
-  rec.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal){const t=r[0].transcript.trim();if(t)handle(t)}else interim+=r[0].transcript}$('live').textContent=interim};
-  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){active=false;ui();st('micSt','마이크 권한이 꺼져 있습니다. 설정에서 이 브라우저의 마이크와 음성 인식을 허용해 주세요.',true)}};
-  rec.onend=()=>{if(active&&!speaking){try{rec.start()}catch(e){}}};
-  try{rec.start();active=true;st('micSt','듣는 중…')}catch(e){st('micSt','음성 인식을 시작하지 못했습니다.',true)}
-  ui();
+function start(){unlockSpeech();active=true;quietUntil=0;ui();st('micSt','듣는 중… 말이 끝나면 자동으로 번역합니다.');listen()}
+function listen(){
+  if(!active)return;
+  const my=++gen,r=new SR();rec=r;
+  r.lang=dir==='jk'?'ja-JP':'ko-KR';r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
+  let committed=0,text='';
+  const commit=()=>{clearTimeout(silT);const t=text.slice(committed).trim();committed=text.length;pending='';$('live').textContent='';if(t)handle(t)};
+  flush=commit;
+  r.onresult=e=>{
+    if(my!==gen)return;
+    let all='',fin=false;for(let i=0;i<e.results.length;i++){all+=e.results[i][0].transcript;fin=e.results[i].isFinal}
+    if(all.length<committed)committed=0; /* 인식 결과가 새로 시작된 경우 */
+    text=all;
+    if(speaking||Date.now()<quietUntil){committed=text.length;pending='';$('live').textContent='';return} /* 번역 음성이 다시 인식되지 않게 */
+    pending=text.slice(committed);$('live').textContent=pending;
+    clearTimeout(silT);
+    if(fin)commit();else silT=setTimeout(commit,1200); /* 1.2초 조용하면 한 문장으로 보고 번역 */
+  };
+  r.onerror=e=>{
+    if(my!==gen)return;
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){active=false;ui();st('micSt','마이크 권한이 꺼져 있습니다. 설정 → Safari(또는 사용하는 브라우저) → 마이크를 허용해 주세요.',true)}
+    else if(e.error==='network')st('micSt','음성 인식 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.',true);
+  };
+  r.onend=()=>{
+    if(my!==gen)return;
+    commit();
+    if(active)setTimeout(()=>{if(active&&my===gen)listen()},250); /* 끊기면 자동으로 다시 듣기 */
+  };
+  try{r.start()}catch(e){active=false;ui();st('micSt','듣기가 멈췄습니다. 듣기 시작을 다시 눌러 주세요.',true)}
 }
-function stop(){active=false;try{rec&&rec.stop()}catch(e){}$('live').textContent='';st('micSt','');ui()}
+function stop(silent){
+  flush(); /* 멈춤을 눌렀을 때 아직 번역 안 된 말도 번역 */
+  active=false;gen++;clearTimeout(silT);
+  try{rec&&rec.stop()}catch(e){}
+  $('live').textContent='';if(!silent)st('micSt','');ui();
+}
 function ui(){$('micBtn').textContent=active?'멈춤':'듣기 시작';$('micBtn').classList.toggle('on',active)}
 $('micBtn').onclick=()=>active?stop():start();
 
 const queue=[];
 async function handle(src){
+  if(src===lastC&&Date.now()-lastAt<4000)return; /* 같은 문장 중복 방지 */
+  lastC=src;lastAt=Date.now();
   const sl=dir==='jk'?'ja':'ko',tl=dir==='jk'?'ko':'ja';
   const box=document.createElement('div');box.className='item';
-  box.innerHTML=`<div class="s">${esc(src)}</div><div class="t">…</div>`;$('micLog').prepend(box);
+  box.innerHTML=`<div class="s">${esc(src)}</div><div class="t">번역 중…</div>`;$('micLog').prepend(box);
   try{
     const r=await translate(src,sl,tl);
+    if(!r.text)throw new Error('빈 번역 결과');
     box.querySelector('.t').textContent=r.text;
     const b=document.createElement('button');b.className='btn sm';b.textContent='🔊';b.onclick=()=>speak(r.text,tl);box.prepend(b);
     if($('say').checked){queue.push([r.text,tl]);pump()}
@@ -210,9 +239,10 @@ async function handle(src){
 function pump(){
   if(speaking||!queue.length)return;
   const [t,l]=queue.shift();speaking=true;
-  /* 읽는 동안 듣기를 잠시 멈춰서 번역 음성을 다시 인식하지 않게 함 */
-  try{rec&&rec.stop()}catch(e){}
-  speak(t,l,()=>{speaking=false;if(queue.length)pump();else if(active){try{rec.start()}catch(e){}}});
+  let ended=false;
+  const end=()=>{if(ended)return;ended=true;clearTimeout(wd);speaking=false;quietUntil=Date.now()+700;pump()};
+  const wd=setTimeout(end,Math.max(4000,t.length*300)); /* 읽기 끝 신호가 안 와도 멈추지 않게 */
+  speak(t,l,end);
 }
 
 /* text */
