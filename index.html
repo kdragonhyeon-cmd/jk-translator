@@ -425,6 +425,21 @@ $('txtClr').onclick=()=>{$('txtIn').value='';$('txtOut').innerHTML='';st('txtSt'
 let tessP=null;
 function loadTess(){return tessP||(tessP=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=ok;s.onerror=()=>{tessP=null;no(new Error('글자 인식 도구를 받지 못했습니다'))};document.head.appendChild(s)}))}
 
+/* 글자 인식기: 한 번 만들어 계속 사용. 데이터 받기 실패 시 멈추지 않도록 오류·시간 제한 처리 */
+let ocrWorker=null;
+function ocr(canvas){
+  return new Promise((ok,no)=>{
+    let done=false;const fail=msg=>{if(done)return;done=true;clearTimeout(to);const w=ocrWorker;ocrWorker=null;w&&w.then(x=>x.terminate()).catch(()=>{});no(new Error(msg))};
+    const to=setTimeout(()=>fail('글자 인식이 너무 오래 걸립니다. 인터넷 연결을 확인하고 다시 시도해 주세요.'),150000);
+    if(!ocrWorker)ocrWorker=Tesseract.createWorker('jpn',1,{
+      logger:m=>{if(m.status==='recognizing text'){st('camSt','글자 읽는 중…');$('barI').style.width=Math.round(m.progress*100)+'%'}
+        else if(/loading/.test(m.status||''))$('barI').style.width=Math.round((m.progress||0)*100)+'%'},
+      errorHandler:()=>fail('글자 인식 데이터를 받지 못했습니다. 인터넷 연결을 확인해 주세요.')})
+      .then(async w=>{await w.setParameters({tessedit_pageseg_mode:'11'});return w}); /* 11: 흩어진 글자 찾기(간판·메뉴에 유리) */
+    ocrWorker.then(w=>w.recognize(canvas)).then(res=>{if(done)return;done=true;clearTimeout(to);ok(res)}).catch(()=>fail('글자 인식에 실패했습니다.'));
+  });
+}
+
 /* Claude가 사진을 처리하는 크기(고해상도 등급: 긴 변 2576px, 시각 토큰 4784). 이 크기로 미리 줄여 보내면 돌려받는 좌표를 그대로 쓸 수 있음 */
 const rnd=x=>{const f=Math.floor(x),d=x-f;return d>.5?f+1:d<.5?f:(f%2===0?f:f+1)};
 function claudeSize(w,h,maxEdge=2576,maxTok=4784){
@@ -458,18 +473,56 @@ async function aiOverlay(c){
   return(o.regions||[]).map(r=>{const x=Math.max(0,Math.min(W-1,r.x)),y=Math.max(0,Math.min(H-1,r.y));
     return{x,y,w:Math.max(1,Math.min(W-x,r.width)),h:Math.max(1,Math.min(H-y,r.height)),ja:r.ja,ko:r.ko,vertical:!!r.vertical}}).filter(r=>r.ko&&r.ko.trim());
 }
+/* 글자 인식용 사진: 흑백, 긴 변 1000px (실험에서 인식률이 가장 좋았음) */
+function ocrCanvas(c){
+  const k=Math.min(1,1000/Math.max(c.width,c.height)),o=document.createElement('canvas');
+  o.width=Math.round(c.width*k);o.height=Math.round(c.height*k);const x=o.getContext('2d');x.drawImage(c,0,0,o.width,o.height);
+  const im=x.getImageData(0,0,o.width,o.height),d=im.data;
+  for(let i=0;i<d.length;i+=4){const g=Math.round(.299*d[i]+.587*d[i+1]+.114*d[i+2]);d[i]=d[i+1]=d[i+2]=g}
+  x.putImageData(im,0,0);return{o,k};
+}
+const JPC=/[\u3040-\u30ff\u3400-\u9fff]/;
+function pickLines(data,k){
+  const clean=t=>t.replace(/\s+/g,'').replace(/^[|ー\-_=~>.,'"!・※]+|[|ー\-_=~>.,'"]+$/g,'');
+  const out=[];
+  for(const l of (data.lines||[])){
+    /* 믿을 만한 단어만: 확신도 60 이상, 또는 40 이상이면서 한자·가나 2글자 이상 */
+    const ws=(l.words||[]).filter(w=>w.text.trim()&&(w.confidence>=60||(w.confidence>=40&&/^[\u3040-\u30ff\u3400-\u9fff]{2,}$/.test(w.text))));
+    if(!ws.length)continue;
+    const lh=Math.max(...ws.map(w=>w.bbox.y1-w.bbox.y0));
+    /* 한 줄 안에서 멀리 떨어진 단어는 다른 칸(예: 메뉴 이름과 가격)으로 나눔 */
+    let seg=[ws[0]];const segs=[seg];
+    for(let i=1;i<ws.length;i++){if(ws[i].bbox.x0-ws[i-1].bbox.x1>lh*1.2){seg=[ws[i]];segs.push(seg)}else seg.push(ws[i])}
+    for(const sg of segs){
+      const ja=clean(sg.map(w=>w.text).join(''));if(!ja||!JPC.test(ja))continue;
+      const x0=Math.min(...sg.map(w=>w.bbox.x0)),y0=Math.min(...sg.map(w=>w.bbox.y0)),x1=Math.max(...sg.map(w=>w.bbox.x1)),y1=Math.max(...sg.map(w=>w.bbox.y1));
+      out.push({x:x0/k,y:y0/k,w:(x1-x0)/k,h:(y1-y0)/k,ja});
+    }
+  }
+  return out;
+}
+/* 많이 겹치는 칸은 하나로 합침 */
+function mergeRegions(rs){
+  const ov=(a,b)=>{const ix=Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)),iy=Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));return ix*iy/Math.max(1,Math.min(a.w*a.h,b.w*b.h))};
+  const out=[];
+  for(const r of rs){const m=out.find(o=>ov(o,r)>.5);
+    if(m){const x=Math.min(m.x,r.x),y=Math.min(m.y,r.y);m.w=Math.max(m.x+m.w,r.x+r.w)-x;m.h=Math.max(m.y+m.h,r.y+r.h)-y;m.x=x;m.y=y;
+      if(!m.ja.includes(r.ja)){m.ja+=r.ja;if(r.ko!=null)m.ko=(m.ko||'')+' '+r.ko}}
+    else out.push({...r})}
+  return out;
+}
 async function freeOverlay(c){
-  st('camSt','글자 인식 준비 중…');await loadTess();$('bar').hidden=false;
-  const res=await Tesseract.recognize(c,'jpn',{logger:m=>{if(m.status==='recognizing text'){st('camSt','글자 읽는 중…');$('barI').style.width=Math.round(m.progress*100)+'%'}}});
+  st('camSt','글자 인식 준비 중… (처음에는 데이터를 받느라 1분 가까이 걸릴 수 있음)');await loadTess();$('bar').hidden=false;$('barI').style.width='0%';
+  const{o,k}=ocrCanvas(c);
+  const res=await ocr(o);
   $('bar').hidden=true;
-  const lines=(res.data.lines||[]).map(l=>({ja:l.text.replace(/\s+/g,'').trim(),b:l.bbox,conf:l.confidence}))
-    .filter(l=>l.ja&&l.conf>=45&&/[\u3040-\u30ff\u3400-\u9fff]/.test(l.ja));
+  const lines=mergeRegions(pickLines(res.data,k));
   if(!lines.length)return[];
   st('camSt','번역 중…');
   let tr=null;
   try{const r=await translate(lines.map(l=>l.ja).join('\n'),'ja','ko');const parts=r.text.split('\n');if(parts.length===lines.length)tr=parts}catch(e){}
   if(!tr)tr=await Promise.all(lines.map(l=>translate(l.ja,'ja','ko').then(r=>r.text).catch(()=>'')));
-  return lines.map((l,i)=>({x:l.b.x0,y:l.b.y0,w:l.b.x1-l.b.x0,h:l.b.y1-l.b.y0,ja:l.ja,ko:(tr[i]||'').trim(),vertical:false})).filter(r=>r.ko);
+  return lines.map((l,i)=>({...l,ko:(tr[i]||'').trim(),vertical:false})).filter(r=>r.ko);
 }
 
 /* 덮어쓰기 그리기 */
@@ -536,7 +589,7 @@ async function onPhoto(e){
       try{
         st('camSt','AI가 사진을 읽는 중…');
         c=await loadCanvas(url,(w,h)=>claudeSize(w,h));
-        regions=await aiOverlay(c);used='ai';
+        regions=mergeRegions(await aiOverlay(c));used='ai';
       }catch(err){st('camSt','AI 판독 실패 — 휴대폰 글자 인식으로 다시 시도합니다. ('+err.message+')',true);regions=null}
     }
     if(!regions){
