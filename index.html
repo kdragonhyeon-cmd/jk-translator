@@ -49,12 +49,42 @@ label.btn{display:inline-flex;align-items:center}
 .hint{font-size:14px;color:var(--mut);margin:10px 0 0}
 img.prev{display:block;max-width:100%;max-height:240px;margin:12px auto 0;border-radius:10px}
 .pr{font-size:18px;margin-top:6px}.pr b{font-size:13px;color:var(--mut);font-weight:600;margin-right:6px}
+.set{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px;margin-bottom:12px}
+.set summary{min-height:44px;display:flex;align-items:center;font-weight:700;cursor:pointer}
+.set summary small{font-weight:400;color:var(--mut);margin-left:8px}
+.set .f{margin:10px 0}.set .f>b{display:block;font-size:14px;margin-bottom:6px}
+.set input[type=text],.set input[type=password]{width:100%;font:16px inherit;font-family:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;min-height:38px;padding:0 12px;font:500 14px inherit;font-family:inherit}
+.chip[aria-pressed=true]{background:var(--ind);color:var(--on);border-color:var(--ind)}
+.note{font-size:14px;margin-top:6px;padding:6px 10px;border-radius:8px;background:var(--card);border:1px dashed var(--line)}
+.alts{margin-top:8px}.alts>b{display:block;font-size:13px;color:var(--mut);margin-bottom:4px}
+.alts .chip{text-align:left;line-height:1.3;padding:6px 12px}
+.alts .chip small{display:block;color:inherit;opacity:.8;font-size:12px}
+.badge{display:inline-block;font-size:12px;border-radius:6px;padding:1px 6px;margin-left:6px;background:var(--ind);color:var(--on);vertical-align:middle}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;width:0;background:var(--red)}
 </style>
 </head>
 <body>
 <div class="wrap">
 <header><div class="sun"></div><h1>일본어 ⇄ 한국어</h1></header>
+<details class="set" id="set">
+  <summary>⚙ 번역 설정<small id="setSum"></small></summary>
+  <div class="f"><b>번역 엔진</b>
+    <div class="seg"><button id="eFree" aria-pressed="true">무료 (Google)</button><button id="eAI" aria-pressed="false">AI (Claude, 문맥 이해)</button></div>
+  </div>
+  <div class="f" id="keyBox" hidden><b>Claude API 키</b>
+    <input type="password" id="keyIn" placeholder="sk-ant-..." autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="row"><button class="btn sm" id="keySave">저장</button><button class="btn alt" id="keyDel">키 삭제</button></div>
+    <p class="hint">키는 이 휴대폰 브라우저에만 저장되고, 번역 요청 때 Anthropic(api.anthropic.com)으로만 보내집니다. 사용한 만큼 요금이 나옵니다. 키는 platform.claude.com 에서 만들 수 있습니다.</p>
+  </div>
+  <div class="f"><b>지금 상황 (AI가 뜻을 고를 때 참고)</b>
+    <div class="chips" id="sitChips"></div>
+    <input type="text" id="sitIn" placeholder="직접 입력 예) 시장에서 채소 사는 중" style="margin-top:8px">
+  </div>
+  <div class="row"><button class="btn alt" id="ctxClr">대화 문맥 지우기</button></div>
+  <p class="hint" id="ctxInfo"></p>
+</details>
 <div class="tabs">
   <button data-p="mic" aria-selected="true">🎙 음성</button>
   <button data-p="txt" aria-selected="false">⌨ 텍스트</button>
@@ -83,7 +113,7 @@ img.prev{display:block;max-width:100%;max-height:240px;margin:12px auto 0;border
 </section>
 
 <section id="p-cam" hidden>
-  <p class="lead">사진 속 일본어를 읽어 한국어로 번역합니다. 처음 한 번은 글자 인식 데이터를 받느라 시간이 걸립니다.</p>
+  <p class="lead">사진 속 일본어를 읽어 한국어로 번역합니다. AI 엔진이면 Claude가 사진을 직접 읽고, 무료 엔진이면 휴대폰에서 글자를 인식합니다(처음 한 번은 데이터를 받느라 오래 걸림).</p>
   <div class="row">
     <label class="btn">📷 사진 찍기<input id="camIn" type="file" accept="image/*" capture="environment" hidden></label>
     <label class="btn alt">앨범에서 고르기<input id="galIn" type="file" accept="image/*" hidden></label>
@@ -94,7 +124,7 @@ img.prev{display:block;max-width:100%;max-height:240px;margin:12px auto 0;border
   <div id="camOut"></div>
 </section>
 </div>
-<p class="hint">번역은 Google 번역(무료 공개 주소)을 사용합니다. 음성 인식·읽기는 휴대폰 자체 기능을 사용합니다.</p>
+<p class="hint">무료 엔진: Google 번역 무료 공개 주소(문장 단위 번역이라 앞뒤 문맥은 반영되지 않음). AI 엔진: Claude API(최근 대화와 상황을 함께 보고 번역). 음성 인식·읽기는 휴대폰 자체 기능을 사용합니다.</p>
 </div>
 
 <script>
@@ -110,16 +140,19 @@ tabs.forEach(b=>b.addEventListener('click',()=>{tabs.forEach(x=>x.setAttribute('
 /* translate */
 async function translate(text,sl,tl){
   try{
-    const r=await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&dt=rm&q=${encodeURIComponent(text)}`);
+    const r=await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&dt=rm&dt=bd&q=${encodeURIComponent(text)}`);
     if(!r.ok)throw 0;const j=await r.json();
     const parts=j[0].filter(x=>x[0]!=null);const out=parts.map(x=>x[0]).join('');
-    const rm=j[0].find(x=>x[0]==null&&x[2]);
-    const rom=rm&&rm[2]&&/^[\x20-\x7e\u00c0-\u024f]+$/.test(rm[2])?rm[2]:'';
-    return{text:out,roman:rom};
+    const rm=j[0].find(x=>x[0]==null&&(x[2]||x[3]));
+    const lat=v=>v&&/^[\x20-\x7e\u00c0-\u024f]+$/.test(v)?v:'';
+    /* 사전 결과(한 단어일 때 품사별 다른 뜻) */
+    const alts=[];
+    try{if(Array.isArray(j[1]))for(const e of j[1]){const pos=String(e[0]||'');for(const w of (e[1]||[]))if(typeof w==='string'&&w!==out&&!alts.some(a=>a.text===w))alts.push({text:w,meaning:pos})}}catch(_){}
+    return{text:out,roman:lat(rm&&rm[2]),srcRoman:lat(rm&&rm[3]),alts:alts.slice(0,6)};
   }catch(e){
     const r=await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${sl}|${tl}`);
     if(!r.ok)throw new Error('번역 서버에 연결하지 못했습니다');
-    const j=await r.json();return{text:j.responseData.translatedText,roman:''};
+    const j=await r.json();return{text:j.responseData.translatedText,roman:'',srcRoman:'',alts:[]};
   }
 }
 
@@ -163,6 +196,125 @@ function romajiToHangul(src){
     return out.map(x=>typeof x==='object'?mk(x.i,x.v,x.f):x).join('');
   };
   return src.replace(/[A-Za-zāīūēōâîûêô'\-]+/g,word);
+}
+
+
+/* ===== 설정 ===== */
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
+let engine=LS.get('jk-engine','free'),apiKey=LS.get('jk-key',''),situation=LS.get('jk-sit','');
+const SITS=['일반','식당·카페','쇼핑·시장','교통·길찾기','숙소','병원·약국','관광지'];
+function renderSet(){
+  $('eFree').setAttribute('aria-pressed',engine==='free');$('eAI').setAttribute('aria-pressed',engine==='ai');
+  $('keyBox').hidden=engine!=='ai';$('keyIn').value='';$('keyIn').placeholder=apiKey?'저장된 키 있음 (바꾸려면 새로 입력)':'sk-ant-...';
+  $('sitChips').innerHTML=SITS.map(x=>`<button class="chip" aria-pressed="${situation===x}">${esc(x)}</button>`).join('');
+  $('sitChips').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{situation=situation===b.textContent?'':b.textContent;$('sitIn').value='';LS.set('jk-sit',situation);renderSet()});
+  if(!SITS.includes(situation))$('sitIn').value=situation;
+  $('setSum').textContent=(engine==='ai'?(apiKey?'AI 번역':'AI 번역 — 키 필요'):'무료 번역')+(situation?' · '+situation:'');
+  $('ctxInfo').textContent=engine==='ai'?`최근 대화 ${convo.length}개를 문맥으로 함께 보냅니다.`:'무료 엔진은 문맥을 쓰지 않습니다.';
+}
+$('eFree').onclick=()=>{engine='free';LS.set('jk-engine',engine);renderSet()};
+$('eAI').onclick=()=>{engine='ai';LS.set('jk-engine',engine);renderSet()};
+$('keySave').onclick=()=>{const k=$('keyIn').value.trim();if(!k)return;apiKey=k;LS.set('jk-key',k);aiClient=null;renderSet()};
+$('keyDel').onclick=()=>{apiKey='';LS.del('jk-key');aiClient=null;renderSet()};
+$('sitIn').onchange=()=>{situation=$('sitIn').value.trim();LS.set('jk-sit',situation);renderSet()};
+$('ctxClr').onclick=()=>{convo.length=0;renderSet()};
+
+/* 최근 대화 (문맥용, 이 화면을 연 동안만 기억) */
+const convo=[];
+function remember(fromLang,src,tr){const e={fromLang,src,tr};convo.push(e);if(convo.length>10)convo.shift();renderSet();return e}
+
+/* ===== Claude API ===== */
+const SDK_URL='https://esm.sh/@anthropic-ai/sdk@1.18.0';
+let aiClient=null,Anthropic=null;
+async function getAI(){
+  if(aiClient)return aiClient;
+  if(!Anthropic)Anthropic=(await import(SDK_URL)).default;
+  /* 이 페이지는 사용자 본인 휴대폰에서 본인 키로만 호출하므로 브라우저 호출을 허용 */
+  aiClient=new Anthropic({apiKey,dangerouslyAllowBrowser:true});
+  return aiClient;
+}
+const SYSTEM=`너는 일본을 여행하는 한국인을 돕는 일본어↔한국어 통역사다.
+규칙:
+1. '지금 상황'과 '최근 대화'를 근거로 뜻을 판단한다. 동음이의어(예: 한국어 '무' = 채소 大根 / 없음 無, '배' = 배·船·腹)는 문맥과 상황으로 고른다.
+2. 문맥으로 확정할 수 없으면 가장 그럴듯한 뜻으로 번역하고, 다른 뜻은 alternatives에 넣는다. 뜻이 하나뿐이면 alternatives는 빈 배열.
+3. 원문에 없는 내용을 덧붙이지 않는다. 존댓말은 여행자가 쓰기 알맞은 정중체(です・ます)로 한다.
+4. 음성 인식 결과는 오인식이 섞일 수 있다. 문맥상 명백한 오인식만 바로잡아 source에 적고 note에 무엇을 고쳤는지 적는다. 확실하지 않으면 고치지 않는다.
+5. 일본어 결과가 있을 때(한국어→일본어): kana는 번역문 전체를 히라가나로, pron_ko는 한국 사람이 그대로 읽으면 통하도록 한글로 적는다.
+   - 실제 발음 기준: 조사 は=와, へ=에, を=오. 장음은 '-'(예: 아리가또- 고자이마스). 촉음은 ㅅ받침(킷떼). 단어 중간의 か·た행은 된소리에 가깝게(도꼬, 와따시).
+   - 단어 사이는 띄어 쓰고, 숨 쉬는 곳·끊어 읽는 곳에 쉼표를 넣고, 문장 끝 ? . 를 그대로 둔다.
+   한국어 결과일 때(일본어→한국어)는 kana와 pron_ko를 빈 문자열로 둔다.
+6. alternatives의 각 항목도 같은 방향의 번역문이며, meaning에 그 뜻을 한국어로 짧게(예: '채소 무', '없음') 적는다. 일본어 번역이면 pron_ko도 5번 규칙으로 적는다.
+7. note에는 뜻을 고른 근거나 주의할 점을 한국어 한 문장으로. 없으면 빈 문자열.`;
+const SCHEMA={type:'object',additionalProperties:false,required:['source','translation','kana','pron_ko','note','alternatives'],properties:{
+  source:{type:'string'},translation:{type:'string'},kana:{type:'string'},pron_ko:{type:'string'},note:{type:'string'},
+  alternatives:{type:'array',items:{type:'object',additionalProperties:false,required:['translation','pron_ko','meaning'],properties:{translation:{type:'string'},pron_ko:{type:'string'},meaning:{type:'string'}}}}}};
+function ctxText(){
+  const lines=convo.slice(-8).map(c=>c.fromLang==='ja'?`- 상대(일본어): ${c.src} → ${c.tr}`:`- 나(한국어): ${c.src} → ${c.tr}`);
+  return `지금 상황: ${situation||'정보 없음'}\n최근 대화(오래된 순):\n${lines.length?lines.join('\n'):'- 없음'}`;
+}
+async function aiTranslate(text,sl,tl,imageB64){
+  const client=await getAI();
+  const dirTxt=sl==='ja'?'일본어 → 한국어':'한국어 → 일본어';
+  const content=[];
+  if(imageB64)content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:imageB64}});
+  content.push({type:'text',text:`${ctxText()}\n\n번역 방향: ${dirTxt}\n`+(imageB64?'사진 속 일본어 글자를 모두 읽어 source에 옮겨 적고(줄바꿈 유지), 한국어로 번역하라. 읽을 수 없는 부분은 [판독 불가]로 적는다.':`번역할 말: """${text}"""`)});
+  let res;
+  try{
+    res=await client.beta.messages.create({
+      model:'claude-opus-5-5',max_tokens:4000,
+      betas:['server-side-fallback-2026-07-01'],fallbacks:'default',
+      output_config:{effort:'low',format:{type:'json_schema',schema:SCHEMA}},
+      system:SYSTEM,messages:[{role:'user',content}]});
+  }catch(e){
+    if(Anthropic&&e instanceof Anthropic.AuthenticationError)throw new Error('API 키가 올바르지 않습니다. 설정에서 키를 확인해 주세요.');
+    if(Anthropic&&e instanceof Anthropic.PermissionDeniedError)throw new Error('이 키로는 사용할 수 없습니다(권한 없음).');
+    if(Anthropic&&e instanceof Anthropic.RateLimitError)throw new Error('요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.');
+    if(Anthropic&&e instanceof Anthropic.APIConnectionError)throw new Error('AI 서버에 연결하지 못했습니다.');
+    if(Anthropic&&e instanceof Anthropic.APIError)throw new Error('AI 오류 ('+(e.status||'')+')');
+    throw new Error('AI 기능을 불러오지 못했습니다.');
+  }
+  if(res.stop_reason==='refusal')throw new Error('AI가 이 요청을 처리하지 않았습니다.');
+  if(res.stop_reason==='max_tokens')throw new Error('AI 답변이 너무 길어 잘렸습니다.');
+  const tb=res.content.find(b=>b.type==='text');if(!tb)throw new Error('AI 답변이 비어 있습니다.');
+  const o=JSON.parse(tb.text);
+  return{src:o.source||text,text:o.translation,kana:o.kana,pron:o.pron_ko,note:o.note,
+    alts:(o.alternatives||[]).map(a=>({text:a.translation,pron:a.pron_ko,meaning:a.meaning})),engine:'ai'};
+}
+/* 엔진 선택: AI가 설정돼 있으면 AI, 실패하면 무료로 대신 */
+async function smart(text,sl,tl){
+  if(engine==='ai'&&apiKey){
+    try{return await aiTranslate(text,sl,tl)}
+    catch(e){const r=await freeT(text,sl,tl);r.note='AI 번역 실패 — 무료 번역으로 대신했습니다. ('+e.message+')';return r}
+  }
+  return freeT(text,sl,tl);
+}
+async function freeT(text,sl,tl){
+  const r=await translate(text,sl,tl);
+  return{src:text,text:r.text,kana:'',pron:tl==='ja'&&r.roman?romajiToHangul(r.roman):'',roman:tl==='ja'?r.roman:'',note:'',
+    alts:r.alts.map(a=>({text:a.text,meaning:a.meaning})),engine:'free'};
+}
+/* 무료 엔진에서 다른 뜻을 골랐을 때 그 일본어의 읽기 */
+async function freeReading(ja){try{const r=await translate(ja,'ja','ko');return r.srcRoman}catch(e){return ''}}
+
+/* 결과 카드 */
+function card(r,tl,{speakBtn=true}={}){
+  const box=document.createElement('div');box.className='item';
+  const draw=()=>{
+    box.innerHTML=`${speakBtn?'<button class="btn sm spk">🔊</button>':''}<div class="s"${tl==='ko'?' lang="ja"':''}>${esc(r.src)}</div>
+      <div class="t"${tl==='ja'?' lang="ja"':''}>${esc(r.text)}<span class="badge">${r.engine==='ai'?'AI':'무료'}</span></div>
+      ${r.pron?`<div class="pr"><b>한글 발음</b> ${esc(r.pron)}</div>`:''}
+      ${r.kana?`<div class="s" lang="ja">${esc(r.kana)}</div>`:r.roman?`<div class="s">${esc(r.roman)}</div>`:''}
+      ${r.note?`<div class="note">${esc(r.note)}</div>`:''}
+      ${r.alts&&r.alts.length?`<div class="alts"><b>다른 뜻이면 누르세요</b><div class="chips">${r.alts.map((a,i)=>`<button class="chip" data-i="${i}">${esc(a.text)}${a.meaning?`<small>${esc(a.meaning)}</small>`:''}</button>`).join('')}</div></div>`:''}`;
+    const sp=box.querySelector('.spk');if(sp)sp.onclick=()=>speak(r.text,tl);
+    box.querySelectorAll('.alts .chip').forEach(b=>b.onclick=async()=>{
+      const a=r.alts[+b.dataset.i];const prev={text:r.text,pron:r.pron,meaning:''};
+      r.alts[+b.dataset.i]=prev;r.text=a.text;r.pron=a.pron||'';r.kana='';r.roman='';r.note=r.engine==='ai'&&a.meaning?`'${a.meaning}' 뜻으로 바꿨습니다.`:'다른 뜻으로 바꿨습니다.';if(r.ctx)r.ctx.tr=r.text;
+      if(tl==='ja'&&!r.pron){const rom=await freeReading(a.text);if(rom){r.roman=rom;r.pron=romajiToHangul(rom)}}
+      draw();box.dispatchEvent(new CustomEvent('changed'));
+    });
+  };
+  draw();return box;
 }
 
 /* speech output */
@@ -226,15 +378,15 @@ async function handle(src){
   if(src===lastC&&Date.now()-lastAt<4000)return; /* 같은 문장 중복 방지 */
   lastC=src;lastAt=Date.now();
   const sl=dir==='jk'?'ja':'ko',tl=dir==='jk'?'ko':'ja';
-  const box=document.createElement('div');box.className='item';
-  box.innerHTML=`<div class="s">${esc(src)}</div><div class="t">번역 중…</div>`;$('micLog').prepend(box);
+  const ph=document.createElement('div');ph.className='item';
+  ph.innerHTML=`<div class="s">${esc(src)}</div><div class="t">번역 중…</div>`;$('micLog').prepend(ph);
   try{
-    const r=await translate(src,sl,tl);
+    const r=await smart(src,sl,tl);
     if(!r.text)throw new Error('빈 번역 결과');
-    box.querySelector('.t').textContent=r.text;
-    const b=document.createElement('button');b.className='btn sm';b.textContent='🔊';b.onclick=()=>speak(r.text,tl);box.prepend(b);
+    ph.replaceWith(card(r,tl));
+    r.ctx=remember(sl,r.src,r.text);
     if($('say').checked){queue.push([r.text,tl]);pump()}
-  }catch(e){box.querySelector('.t').textContent='번역 실패: '+e.message}
+  }catch(e){ph.querySelector('.t').textContent='번역 실패: '+e.message}
 }
 function pump(){
   if(speaking||!queue.length)return;
@@ -250,10 +402,13 @@ $('txtBtn').onclick=async()=>{
   const text=$('txtIn').value.trim();if(!text){st('txtSt','번역할 문장을 입력하세요.',true);return}
   unlockSpeech();$('txtBtn').disabled=true;st('txtSt','번역 중…');$('txtOut').innerHTML='';
   try{
-    const r=await translate(text,'ko','ja');st('txtSt','');
+    const r=await smart(text,'ko','ja');st('txtSt','');
+    if(!r.pron)r.note=(r.note?r.note+' ':'')+'발음 정보를 받지 못했습니다.';
     $('txtOut').innerHTML=`<div class="row"><button class="btn" id="play">▶ 재생</button></div>
       <p class="hint">스피커로 들려주려면: 제어 센터 → AirPlay 아이콘에서 출력을 <b>iPhone</b>으로 바꾼 뒤 재생. 다 들려주면 다시 <b>AirPods</b>로.</p>
-      <div class="log"><div class="item"><div class="s">${esc(text)}</div><div class="t" lang="ja">${esc(r.text)}</div>${r.roman?`<div class="pr"><b>한글 발음</b> ${esc(romajiToHangul(r.roman))}</div><div class="s">${esc(r.roman)}</div>`:'<div class="s">발음 정보를 받지 못했습니다.</div>'}</div></div>`;
+      <div class="log"></div>`;
+    $('txtOut').querySelector('.log').append(card(r,'ja',{speakBtn:false}));
+    r.ctx=remember('ko',text,r.text);
     $('play').onclick=()=>{if(!speak(r.text,'ja'))st('txtSt','이 브라우저는 소리 내어 읽기를 지원하지 않습니다.',true)};
   }catch(e){st('txtSt','번역 실패: '+e.message,true)}
   $('txtBtn').disabled=false;
@@ -266,17 +421,33 @@ function loadTess(){return tessP||(tessP=new Promise((ok,no)=>{const s=document.
 async function onPhoto(e){
   const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
   $('camOut').innerHTML='';const url=URL.createObjectURL(f);$('prev').src=url;$('prev').hidden=false;
+  if(engine==='ai'&&apiKey){
+    try{
+      st('camSt','AI가 사진을 읽는 중…');
+      const b64=await toJpegB64(url);
+      const r=await aiTranslate('', 'ja','ko',b64);st('camSt','');
+      if(!r.src.trim()){st('camSt','사진에서 글자를 찾지 못했습니다.',true);return}
+      const lg=document.createElement('div');lg.className='log';lg.append(card(r,'ko'));$('camOut').append(lg);
+      r.ctx=remember('ja',r.src,r.text);return;
+    }catch(err){st('camSt','AI 판독 실패 — 휴대폰 글자 인식으로 다시 시도합니다. ('+err.message+')',true)}
+  }
   try{
     st('camSt','글자 인식 준비 중…');await loadTess();$('bar').hidden=false;
     const res=await Tesseract.recognize(url,'jpn',{logger:m=>{if(m.status==='recognizing text'){st('camSt','글자 읽는 중…');$('barI').style.width=Math.round(m.progress*100)+'%'}}});
     $('bar').hidden=true;
     const src=res.data.text.replace(/[ \t]+/g,'').replace(/\n{2,}/g,'\n').trim();
     if(!src){st('camSt','사진에서 글자를 찾지 못했습니다.',true);return}
-    st('camSt','번역 중…');const r=await translate(src,'ja','ko');st('camSt','');
-    $('camOut').innerHTML=`<div class="log"><div class="item"><button class="btn sm" id="camSpk">🔊</button><div class="s" lang="ja">${esc(src)}</div><div class="t">${esc(r.text)}</div></div></div>`;
-    $('camSpk').onclick=()=>speak(r.text,'ko');
+    st('camSt','번역 중…');const r=await smart(src,'ja','ko');st('camSt','');
+    const lg=document.createElement('div');lg.className='log';lg.append(card(r,'ko'));$('camOut').innerHTML='';$('camOut').append(lg);
   }catch(err){$('bar').hidden=true;st('camSt','실패: '+err.message,true)}
 }
+async function toJpegB64(url){
+  const img=new Image();img.src=url;await img.decode();
+  const s=Math.min(1,1568/Math.max(img.naturalWidth,img.naturalHeight));const c=document.createElement('canvas');
+  c.width=Math.round(img.naturalWidth*s);c.height=Math.round(img.naturalHeight*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',.85).split(',')[1];
+}
+renderSet();
 $('camIn').onchange=onPhoto;$('galIn').onchange=onPhoto;
 }
 </script>
