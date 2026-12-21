@@ -34,8 +34,8 @@ label.chk input{width:22px;height:22px}
 .live{min-height:28px;color:var(--mut);text-align:center;font-size:17px}
 .log{display:grid;gap:8px;margin-top:12px}
 .item{border:1px solid var(--line);border-left:5px solid var(--red);border-radius:10px;padding:10px 12px;background:var(--bg)}
-.item .s{font-size:15px;color:var(--mut)}
-.item .t{font-size:20px;line-height:1.45;font-weight:600}
+.item .s{font-size:15px;color:var(--mut);white-space:pre-line}
+.item .t{font-size:20px;line-height:1.45;font-weight:600;white-space:pre-line}
 .item button{float:right;margin-left:8px}
 textarea{width:100%;min-height:100px;font:16px/1.5 inherit;font-family:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px}
 .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
@@ -62,6 +62,9 @@ img.prev{display:block;max-width:100%;max-height:240px;margin:12px auto 0;border
 .alts .chip{text-align:left;line-height:1.3;padding:6px 12px}
 .alts .chip small{display:block;color:inherit;opacity:.8;font-size:12px}
 .badge{display:inline-block;font-size:12px;border-radius:6px;padding:1px 6px;margin-left:6px;background:var(--ind);color:var(--on);vertical-align:middle}
+.ov{position:relative;margin-top:12px}
+.ov img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}
+.ovbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;width:0;background:var(--red)}
 </style>
 </head>
@@ -113,7 +116,7 @@ img.prev{display:block;max-width:100%;max-height:240px;margin:12px auto 0;border
 </section>
 
 <section id="p-cam" hidden>
-  <p class="lead">사진 속 일본어를 읽어 한국어로 번역합니다. AI 엔진이면 Claude가 사진을 직접 읽고, 무료 엔진이면 휴대폰에서 글자를 인식합니다(처음 한 번은 데이터를 받느라 오래 걸림).</p>
+  <p class="lead">사진 속 일본어 글자를 지우고 그 자리에 한국어 번역을 덮어 씁니다. AI 엔진이면 Claude가 사진을 직접 읽고, 무료 엔진이면 휴대폰에서 글자를 인식합니다(처음 한 번은 데이터를 받느라 오래 걸림).</p>
   <div class="row">
     <label class="btn">📷 사진 찍기<input id="camIn" type="file" accept="image/*" capture="environment" hidden></label>
     <label class="btn alt">앨범에서 고르기<input id="galIn" type="file" accept="image/*" hidden></label>
@@ -252,19 +255,15 @@ function ctxText(){
   const lines=convo.slice(-8).map(c=>c.fromLang==='ja'?`- 상대(일본어): ${c.src} → ${c.tr}`:`- 나(한국어): ${c.src} → ${c.tr}`);
   return `지금 상황: ${situation||'정보 없음'}\n최근 대화(오래된 순):\n${lines.length?lines.join('\n'):'- 없음'}`;
 }
-async function aiTranslate(text,sl,tl,imageB64){
+async function aiCall(content,schema,system,maxTokens){
   const client=await getAI();
-  const dirTxt=sl==='ja'?'일본어 → 한국어':'한국어 → 일본어';
-  const content=[];
-  if(imageB64)content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:imageB64}});
-  content.push({type:'text',text:`${ctxText()}\n\n번역 방향: ${dirTxt}\n`+(imageB64?'사진 속 일본어 글자를 모두 읽어 source에 옮겨 적고(줄바꿈 유지), 한국어로 번역하라. 읽을 수 없는 부분은 [판독 불가]로 적는다.':`번역할 말: """${text}"""`)});
   let res;
   try{
     res=await client.beta.messages.create({
-      model:'claude-opus-5-5',max_tokens:4000,
+      model:'claude-opus-5-5',max_tokens:maxTokens||4000,
       betas:['server-side-fallback-2026-07-01'],fallbacks:'default',
-      output_config:{effort:'low',format:{type:'json_schema',schema:SCHEMA}},
-      system:SYSTEM,messages:[{role:'user',content}]});
+      output_config:{effort:'low',format:{type:'json_schema',schema}},
+      system,messages:[{role:'user',content}]});
   }catch(e){
     if(Anthropic&&e instanceof Anthropic.AuthenticationError)throw new Error('API 키가 올바르지 않습니다. 설정에서 키를 확인해 주세요.');
     if(Anthropic&&e instanceof Anthropic.PermissionDeniedError)throw new Error('이 키로는 사용할 수 없습니다(권한 없음).');
@@ -276,7 +275,14 @@ async function aiTranslate(text,sl,tl,imageB64){
   if(res.stop_reason==='refusal')throw new Error('AI가 이 요청을 처리하지 않았습니다.');
   if(res.stop_reason==='max_tokens')throw new Error('AI 답변이 너무 길어 잘렸습니다.');
   const tb=res.content.find(b=>b.type==='text');if(!tb)throw new Error('AI 답변이 비어 있습니다.');
-  const o=JSON.parse(tb.text);
+  return JSON.parse(tb.text);
+}
+async function aiTranslate(text,sl,tl,imageB64){
+  const dirTxt=sl==='ja'?'일본어 → 한국어':'한국어 → 일본어';
+  const content=[];
+  if(imageB64)content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:imageB64}});
+  content.push({type:'text',text:`${ctxText()}\n\n번역 방향: ${dirTxt}\n`+(imageB64?'사진 속 일본어 글자를 모두 읽어 source에 옮겨 적고(줄바꿈 유지), 한국어로 번역하라. 읽을 수 없는 부분은 [판독 불가]로 적는다.':`번역할 말: """${text}"""`)});
+  const o=await aiCall(content,SCHEMA,SYSTEM);
   return{src:o.source||text,text:o.translation,kana:o.kana,pron:o.pron_ko,note:o.note,
     alts:(o.alternatives||[]).map(a=>({text:a.translation,pron:a.pron_ko,meaning:a.meaning})),engine:'ai'};
 }
@@ -415,37 +421,143 @@ $('txtBtn').onclick=async()=>{
 };
 $('txtClr').onclick=()=>{$('txtIn').value='';$('txtOut').innerHTML='';st('txtSt','')};
 
-/* camera (Tesseract.js) */
+/* ===== camera: 사진 속 일본어를 지우고 한국어로 덮어쓰기 ===== */
 let tessP=null;
 function loadTess(){return tessP||(tessP=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=ok;s.onerror=()=>{tessP=null;no(new Error('글자 인식 도구를 받지 못했습니다'))};document.head.appendChild(s)}))}
+
+/* Claude가 사진을 처리하는 크기(고해상도 등급: 긴 변 2576px, 시각 토큰 4784). 이 크기로 미리 줄여 보내면 돌려받는 좌표를 그대로 쓸 수 있음 */
+const rnd=x=>{const f=Math.floor(x),d=x-f;return d>.5?f+1:d<.5?f:(f%2===0?f:f+1)};
+function claudeSize(w,h,maxEdge=2576,maxTok=4784){
+  const fits=(w,h)=>Math.ceil(w/28)*28<=maxEdge&&Math.ceil(h/28)*28<=maxEdge&&Math.ceil(w/28)*Math.ceil(h/28)<=maxTok;
+  if(fits(w,h))return[w,h];
+  if(h>w){const[a,b]=claudeSize(h,w,maxEdge,maxTok);return[b,a]}
+  const asp=w/h;let lo=1,hi=w;
+  while(lo+1<hi){const mid=(lo+hi)>>1;if(fits(mid,Math.max(rnd(mid/asp),1)))lo=mid;else hi=mid}
+  return[lo,Math.max(rnd(lo/asp),1)];
+}
+async function loadCanvas(url,size){
+  const img=new Image();img.src=url;await img.decode();
+  const[W,H]=size(img.naturalWidth,img.naturalHeight);
+  const c=document.createElement('canvas');c.width=W;c.height=H;c.getContext('2d').drawImage(img,0,0,W,H);return c;
+}
+
+const OV_SCHEMA={type:'object',additionalProperties:false,required:['regions'],properties:{regions:{type:'array',items:{type:'object',additionalProperties:false,
+  required:['x','y','width','height','ja','ko','vertical'],properties:{x:{type:'integer'},y:{type:'integer'},width:{type:'integer'},height:{type:'integer'},ja:{type:'string'},ko:{type:'string'},vertical:{type:'boolean'}}}}}};
+const OV_SYSTEM=`너는 일본을 여행하는 한국인을 위해 사진 속 일본어를 한국어로 바꿔 주는 번역기다.
+- 사진 속 일본어 글자 덩어리(한 줄, 또는 한데 붙은 한 문단)마다 하나의 region을 만든다.
+- x, y, width, height는 그 글자들을 빈틈 없이 감싸는 사각형이다. 주어진 이미지 크기 기준의 절대 픽셀 좌표(왼쪽 위가 0,0)로 적는다.
+- ja에는 읽은 원문, ko에는 한국어 번역. 간판·메뉴·안내문답게 짧고 자연스럽게. '지금 상황'과 '최근 대화'가 있으면 뜻을 고를 때 참고한다.
+- 원문에 없는 내용을 덧붙이지 않는다. 읽을 수 없는 글자는 region을 만들지 않는다.
+- vertical은 세로쓰기면 true.
+- 숫자·가격·영어만 있는 덩어리는 region을 만들지 않는다.`;
+async function aiOverlay(c){
+  const b64=c.toDataURL('image/jpeg',.88).split(',')[1];
+  const o=await aiCall([{type:'image',source:{type:'base64',media_type:'image/jpeg',data:b64}},
+    {type:'text',text:`${ctxText()}\n\n이미지 크기: 가로 ${c.width}px, 세로 ${c.height}px.\n사진 속 일본어를 region별로 읽고 번역하라.`}],OV_SCHEMA,OV_SYSTEM,16000);
+  const W=c.width,H=c.height;
+  return(o.regions||[]).map(r=>{const x=Math.max(0,Math.min(W-1,r.x)),y=Math.max(0,Math.min(H-1,r.y));
+    return{x,y,w:Math.max(1,Math.min(W-x,r.width)),h:Math.max(1,Math.min(H-y,r.height)),ja:r.ja,ko:r.ko,vertical:!!r.vertical}}).filter(r=>r.ko&&r.ko.trim());
+}
+async function freeOverlay(c){
+  st('camSt','글자 인식 준비 중…');await loadTess();$('bar').hidden=false;
+  const res=await Tesseract.recognize(c,'jpn',{logger:m=>{if(m.status==='recognizing text'){st('camSt','글자 읽는 중…');$('barI').style.width=Math.round(m.progress*100)+'%'}}});
+  $('bar').hidden=true;
+  const lines=(res.data.lines||[]).map(l=>({ja:l.text.replace(/\s+/g,'').trim(),b:l.bbox,conf:l.confidence}))
+    .filter(l=>l.ja&&l.conf>=45&&/[\u3040-\u30ff\u3400-\u9fff]/.test(l.ja));
+  if(!lines.length)return[];
+  st('camSt','번역 중…');
+  let tr=null;
+  try{const r=await translate(lines.map(l=>l.ja).join('\n'),'ja','ko');const parts=r.text.split('\n');if(parts.length===lines.length)tr=parts}catch(e){}
+  if(!tr)tr=await Promise.all(lines.map(l=>translate(l.ja,'ja','ko').then(r=>r.text).catch(()=>'')));
+  return lines.map((l,i)=>({x:l.b.x0,y:l.b.y0,w:l.b.x1-l.b.x0,h:l.b.y1-l.b.y0,ja:l.ja,ko:(tr[i]||'').trim(),vertical:false})).filter(r=>r.ko);
+}
+
+/* 덮어쓰기 그리기 */
+const FONT='"Apple SD Gothic Neo","Noto Sans KR",-apple-system,sans-serif';
+function sampleColors(ctx,r,W,H){
+  /* 배경색: 글자 상자 안쪽 테두리 띠에서 중앙값 */
+  const x0=Math.max(0,Math.round(r.x)),y0=Math.max(0,Math.round(r.y)),x1=Math.min(W,Math.round(r.x+r.w)),y1=Math.min(H,Math.round(r.y+r.h));
+  const ww=Math.max(1,x1-x0),hh=Math.max(1,y1-y0),d=ctx.getImageData(x0,y0,ww,hh).data;
+  const band=Math.max(2,Math.round(Math.min(ww,hh)*.06));
+  const ring=[],inner=[];
+  for(let yy=0;yy<hh;yy+=2)for(let xx=0;xx<ww;xx+=2){const i=(yy*ww+xx)*4,px=[d[i],d[i+1],d[i+2]];
+    if(xx<band||yy<band||xx>=ww-band||yy>=hh-band)ring.push(px);else inner.push(px)}
+  const med=a=>[0,1,2].map(k=>{const v=a.map(p=>p[k]).sort((m,n)=>m-n);return v[v.length>>1]||0});
+  const dist=(p,q)=>Math.abs(p[0]-q[0])+Math.abs(p[1]-q[1])+Math.abs(p[2]-q[2]);
+  const bg=med(ring.length?ring:inner);
+  /* 글자색: 배경과 많이 다른 안쪽 픽셀 */
+  const far=inner.filter(p=>dist(p,bg)>120);
+  let fg=far.length>inner.length*.03?med(far):null;
+  const lum=c=>.299*c[0]+.587*c[1]+.114*c[2];
+  if(!fg||Math.abs(lum(fg)-lum(bg))<90)fg=lum(bg)>140?[20,20,20]:[255,255,255];
+  /* 상자 바로 바깥이 같은 배경이면 조금 넓게 지워서 글자 끝이 남지 않게 */
+  const pad=Math.max(2,Math.round(Math.min(ww,hh)*.08));
+  const px0=Math.max(0,x0-pad),py0=Math.max(0,y0-pad),px1=Math.min(W,x1+pad),py1=Math.min(H,y1+pad);
+  const od=ctx.getImageData(px0,py0,px1-px0,py1-py0).data,ow=px1-px0,out=[];
+  for(let yy=0;yy<py1-py0;yy+=2)for(let xx=0;xx<ow;xx+=2){const X=px0+xx,Y=py0+yy;if(X>=x0&&X<x1&&Y>=y0&&Y<y1)continue;const i=(yy*ow+xx)*4;out.push([od[i],od[i+1],od[i+2]])}
+  const same=out.length&&dist(med(out),bg)<45;
+  return{bg,fg,box:same?[px0,py0,px1-px0,py1-py0]:[x0,y0,ww,hh]};
+}
+function wrap(ctx,text,maxW){
+  const out=[];let cur='';
+  for(const word of text.split(/(\s+)/)){
+    const t=cur+word;
+    if(ctx.measureText(t).width<=maxW||!cur.trim()){cur=t}else{out.push(cur.trim());cur=word.trimStart()}
+    while(ctx.measureText(cur).width>maxW&&cur.length>1){let k=cur.length-1;while(k>1&&ctx.measureText(cur.slice(0,k)).width>maxW)k--;out.push(cur.slice(0,k));cur=cur.slice(k)}
+  }
+  if(cur.trim())out.push(cur.trim());return out;
+}
+function drawOverlay(c,regions){
+  const ctx=c.getContext('2d',{willReadFrequently:true}),W=c.width,H=c.height;
+  const cols=regions.map(r=>sampleColors(ctx,r,W,H)); /* 지우기 전에 모든 색을 먼저 읽음 */
+  regions.forEach((r,i)=>{const{bg,box}=cols[i];ctx.fillStyle=`rgb(${bg})`;ctx.fillRect(...box)});
+  regions.forEach((r,i)=>{
+    const{fg}=cols[i];ctx.fillStyle=`rgb(${fg})`;ctx.textBaseline='middle';ctx.textAlign='center';
+    const text=r.ko.trim();
+    if(r.vertical&&r.h>r.w*1.5){
+      const chars=[...text.replace(/\s+/g,'')];let fs=Math.min(r.w*.9,r.h/chars.length*.95);fs=Math.max(fs,8);
+      ctx.font=`700 ${fs}px ${FONT}`;const step=Math.min(fs*1.05,r.h/chars.length);const top=r.y+(r.h-step*chars.length)/2+step/2;
+      chars.forEach((ch,k)=>ctx.fillText(ch,r.x+r.w/2,top+k*step));return;
+    }
+    let fs=Math.min(r.h*.9,120),lines=[text];
+    for(;fs>=7;fs-=Math.max(1,fs*.06)){ctx.font=`700 ${fs}px ${FONT}`;lines=wrap(ctx,text,r.w*.98);if(lines.length*fs*1.15<=r.h*1.05)break}
+    ctx.font=`700 ${fs}px ${FONT}`;const lh=fs*1.15,top=r.y+r.h/2-(lines.length-1)*lh/2;
+    lines.forEach((ln,k)=>ctx.fillText(ln,r.x+r.w/2,top+k*lh,r.w*1.02));
+  });
+}
+
 async function onPhoto(e){
   const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
-  $('camOut').innerHTML='';const url=URL.createObjectURL(f);$('prev').src=url;$('prev').hidden=false;
-  if(engine==='ai'&&apiKey){
-    try{
-      st('camSt','AI가 사진을 읽는 중…');
-      const b64=await toJpegB64(url);
-      const r=await aiTranslate('', 'ja','ko',b64);st('camSt','');
-      if(!r.src.trim()){st('camSt','사진에서 글자를 찾지 못했습니다.',true);return}
-      const lg=document.createElement('div');lg.className='log';lg.append(card(r,'ko'));$('camOut').append(lg);
-      r.ctx=remember('ja',r.src,r.text);return;
-    }catch(err){st('camSt','AI 판독 실패 — 휴대폰 글자 인식으로 다시 시도합니다. ('+err.message+')',true)}
-  }
+  $('camOut').innerHTML='';$('prev').hidden=true;const url=URL.createObjectURL(f);
+  const useAI=engine==='ai'&&apiKey;
+  let regions=null,c,orig,used='free';
   try{
-    st('camSt','글자 인식 준비 중…');await loadTess();$('bar').hidden=false;
-    const res=await Tesseract.recognize(url,'jpn',{logger:m=>{if(m.status==='recognizing text'){st('camSt','글자 읽는 중…');$('barI').style.width=Math.round(m.progress*100)+'%'}}});
-    $('bar').hidden=true;
-    const src=res.data.text.replace(/[ \t]+/g,'').replace(/\n{2,}/g,'\n').trim();
-    if(!src){st('camSt','사진에서 글자를 찾지 못했습니다.',true);return}
-    st('camSt','번역 중…');const r=await smart(src,'ja','ko');st('camSt','');
-    const lg=document.createElement('div');lg.className='log';lg.append(card(r,'ko'));$('camOut').innerHTML='';$('camOut').append(lg);
+    if(useAI){
+      try{
+        st('camSt','AI가 사진을 읽는 중…');
+        c=await loadCanvas(url,(w,h)=>claudeSize(w,h));
+        regions=await aiOverlay(c);used='ai';
+      }catch(err){st('camSt','AI 판독 실패 — 휴대폰 글자 인식으로 다시 시도합니다. ('+err.message+')',true);regions=null}
+    }
+    if(!regions){
+      c=await loadCanvas(url,(w,h)=>{const s=Math.min(1,2000/Math.max(w,h));return[Math.round(w*s),Math.round(h*s)]});
+      regions=await freeOverlay(c);used='free';
+    }
+    if(!regions.length){$('bar').hidden=true;st('camSt','사진에서 일본어 글자를 찾지 못했습니다.',true);$('prev').src=url;$('prev').hidden=false;return}
+    orig=c.toDataURL('image/jpeg',.9);
+    drawOverlay(c,regions);
+    const done=c.toDataURL('image/jpeg',.9);
+    st('camSt','');
+    $('camOut').innerHTML=`<div class="ov"><img id="ovImg" alt="번역된 사진"></div>
+      <div class="ovbar"><button class="btn" id="ovTog">원본 보기</button></div>
+      <p class="hint">사진을 길게 눌러 '사진 앱에 저장'하면 번역된 사진을 보관할 수 있습니다. 글자 위치는 ${used==='ai'?'AI가':'휴대폰 글자 인식이'} 추정한 것이라 조금 어긋날 수 있습니다.</p>
+      <div class="log"></div>`;
+    const im=$('ovImg');im.src=done;let showOrig=false;
+    $('ovTog').onclick=()=>{showOrig=!showOrig;im.src=showOrig?orig:done;$('ovTog').textContent=showOrig?'번역 보기':'원본 보기'};
+    const r={src:regions.map(x=>x.ja).join('\n'),text:regions.map(x=>x.ko).join('\n'),kana:'',pron:'',note:'',alts:[],engine:used};
+    $('camOut').querySelector('.log').append(card(r,'ko'));
+    r.ctx=remember('ja',r.src,r.text);
   }catch(err){$('bar').hidden=true;st('camSt','실패: '+err.message,true)}
-}
-async function toJpegB64(url){
-  const img=new Image();img.src=url;await img.decode();
-  const s=Math.min(1,1568/Math.max(img.naturalWidth,img.naturalHeight));const c=document.createElement('canvas');
-  c.width=Math.round(img.naturalWidth*s);c.height=Math.round(img.naturalHeight*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-  return c.toDataURL('image/jpeg',.85).split(',')[1];
 }
 renderSet();
 $('camIn').onchange=onPhoto;$('galIn').onchange=onPhoto;
