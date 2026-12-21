@@ -295,9 +295,65 @@ async function smart(text,sl,tl){
   return freeT(text,sl,tl);
 }
 async function freeT(text,sl,tl){
+  if(sl==='ko'&&tl==='ja'){const h=await homoT(text);if(h)return h}
   const r=await translate(text,sl,tl);
   return{src:text,text:r.text,kana:'',pron:tl==='ja'&&r.roman?romajiToHangul(r.roman):'',roman:tl==='ja'?r.roman:'',note:'',
     alts:r.alts.map(a=>({text:a.text,meaning:a.meaning})),engine:'free'};
+}
+
+/* 한국어 동음이의어(무·배·눈·밤·차…): 무료 번역은 문맥을 보지 않으므로 문장 속 단서·지금 상황·최근 대화로 뜻을 골라
+   그 일본어 낱말을 넣어 번역함. 첫 번째 뜻이 단서가 없을 때의 기본값(여행에서 더 흔한 뜻). */
+const HOMO={
+  '무':[{ja:'大根',ro:'daikon',m:'먹는 무',food:1,k:/채소|야채|김치|깍두기|국|반찬|조림|썰|갈아|시장|마트|개|하나|두|주세요|얼마|사|팔|먹|맛|요리|샐러드|오뎅|어묵|절임|단무지/},
+        {ja:'無',ro:'mu',m:'없을 무(無)',k:/없|유무|무효/}],
+  '배':[{ja:'お腹',ro:'onaka',m:'몸의 배',k:/아프|아파|고프|고파|불러|부르|배탈|설사/},{ja:'梨',ro:'nashi',m:'과일 배',food:1,k:/과일|달|맛|먹|깎|개|하나|얼마|주스|시장/},
+        {ja:'船',ro:'fune',m:'타는 배',k:/타|선착장|항구|부두|출항|여객|멀미/},{ja:'倍',ro:'bai',m:'몇 배(倍)',k:/두|세|몇|열/}],
+  '눈':[{ja:'目',ro:'me',m:'몸의 눈',k:/아프|아파|감|뜨|안약|렌즈|가려|충혈|들어갔/},{ja:'雪',ro:'yuki',m:'하늘에서 오는 눈',k:/오|내리|쌓|날씨|스키|눈사람|많이/}],
+  '밤':[{ja:'夜',ro:'yoru',m:'저녁 밤',k:/오늘|늦|어제|내일|자|시|까지|부터|낮|야경/},{ja:'栗',ro:'kuri',m:'먹는 밤',food:1,k:/군|먹|맛|까|구운|삶|과자|개|얼마/}],
+  '차':[{ja:'車',ro:'kuruma',m:'타는 차',k:/타|운전|렌트|주차|막히|태워|택시|세워/},{ja:'お茶',ro:'ocha',m:'마시는 차',food:1,k:/마시|녹차|따뜻|뜨거|잔|홍차|컵|주세요/}],
+  '말':[{ja:'言葉',ro:'kotoba',m:'하는 말',k:/하|뜻|무슨|천천히|알아듣|못|다시/},{ja:'馬',ro:'uma',m:'동물 말',k:/타|승마|동물|경마/}],
+  '다리':[{ja:'足',ro:'ashi',m:'몸의 다리',k:/아프|아파|다쳤|부었|저려|삐/},{ja:'橋',ro:'hashi',m:'건너는 다리',k:/건너|강|위|밑|근처|앞/}],
+  '사과':[{ja:'りんご',ro:'ringo',m:'과일 사과',food:1,k:/과일|먹|맛|개|하나|얼마|주스|파이/},{ja:'お詫び',ro:'owabi',m:'잘못을 빎',k:/하|드리|받|죄송|미안/}],
+  '감':[{ja:'柿',ro:'kaki',m:'과일 감',food:1,k:/과일|먹|맛|달|개|얼마|홍시|곶감/},{ja:'感じ',ro:'kanji',m:'느낌',k:/좋|있|없|오/}],
+  '굴':[{ja:'牡蠣',ro:'kaki',m:'먹는 굴',food:1,k:/먹|맛|생|구이|튀김|국밥|개|주세요/},{ja:'洞窟',ro:'dōkutsu',m:'동굴',k:/들어가|어둡|관광/}],
+  '파':[{ja:'ネギ',ro:'negi',m:'채소 파',food:1,k:/빼|넣|많이|조금|썰|채소|야채|주세요/},{ja:'派',ro:'ha',m:'무리(派)',k:/어느|무슨/}],
+  '김':[{ja:'海苔',ro:'nori',m:'먹는 김',food:1,k:/먹|밥|구운|맛|도시락|주먹밥|주세요/},{ja:'湯気',ro:'yuge',m:'수증기',k:/나|서리|모락/}],
+  '병':[{ja:'瓶',ro:'bin',m:'병(그릇)',food:1,k:/물|맥주|빈|따|뚜껑|콜라|소주|하나|두|주세요/},{ja:'病気',ro:'byōki',m:'아픈 병',k:/걸|아프|아파|나았|낫|병원/}],
+  '비':[{ja:'雨',ro:'ame',m:'날씨 비',k:/오|내리|우산|그치|날씨|맞/},{ja:'費用',ro:'hiyō',m:'비용',k:/교통|숙박|입장|얼마|드/}],
+  '국':[{ja:'スープ',ro:'sūpu',m:'먹는 국',food:1,k:/먹|뜨거|맛|짜|밥|된장|미역|주세요|더/},{ja:'国',ro:'kuni',m:'나라',k:/나라|어느|외국/}],
+};
+const JOSA='(?:은|는|이|가|을|를|도|만|이랑|랑|하고|와|과|에|에서|으로|로|의|요|좀|만요|이요|예요|이에요|입니다)?';
+const FOOD_SIT=/식당|카페|쇼핑|시장|마트|음식|요리|먹|채소|과일|장/;
+function homoFind(text){
+  const out=[];
+  for(const w of Object.keys(HOMO)){
+    const re=new RegExp(`(^|[\\s"'(])(${w})(?=${JOSA}(?:[\\s.,!?~)]|$))`,'g');let m;
+    while((m=re.exec(text)))out.push({w,i:m.index+m[1].length});
+  }
+  return out.sort((a,b)=>a.i-b.i);
+}
+function homoPick(w,text,i){
+  const rest=(text.slice(0,i)+' '+text.slice(i+w.length)).replace(/\s+/g,' ');
+  const sitT=situation||'',recent=convo.slice(-3).map(e=>e.src).join(' ');
+  const sc=HOMO[w].map((c,n)=>(c.k.test(rest)?10:0)+(c.food&&FOOD_SIT.test(sitT)?3:0)+(c.k.test(recent)?1:0)-n*0.1);
+  return sc.indexOf(Math.max(...sc));
+}
+async function homoT(text){
+  const hits=homoFind(text);if(!hits.length)return null;
+  const picks=hits.map(h=>homoPick(h.w,text,h.i));
+  const build=ps=>{let t='',p=0;hits.forEach((h,n)=>{t+=text.slice(p,h.i)+HOMO[h.w][ps[n]].ja;p=h.i+h.w.length});return t+text.slice(p)};
+  const bare=text.replace(/[\s.,!?~]/g,'');
+  const one=hits.length===1&&bare===hits[0].w;
+  const mk=async ps=>{
+    if(one){const c=HOMO[hits[0].w][ps[0]];return{text:c.ja,roman:c.ro}}
+    const r=await translate(build(ps),'ko','ja');return{text:r.text,roman:r.roman};
+  };
+  const main=await mk(picks);
+  /* 다른 뜻으로 번역한 결과도 미리 만들어 둠(누르면 바로 바뀜) */
+  const altPs=[];hits.forEach((h,n)=>HOMO[h.w].forEach((c,k)=>{if(k!==picks[n]&&altPs.length<4){const ps=picks.slice();ps[n]=k;altPs.push({ps,ja:c.ja,m:`'${h.w}' = ${c.m}`})}}));
+  const alts=(await Promise.all(altPs.map(a=>mk(a.ps).then(r=>r.text.includes(a.ja)&&({text:r.text,pron:r.roman?romajiToHangul(r.roman):'',meaning:a.m})).catch(()=>null)))).filter(a=>a&&a.text&&a.text!==main.text);
+  const note=hits.map((h,n)=>`'${h.w}'${((h.w.charCodeAt(h.w.length-1)-0xAC00)%28)?'을':'를'} ${HOMO[h.w][picks[n]].m} 뜻으로 번역했습니다 → ${HOMO[h.w][picks[n]].ja}.`).join(' ')+(alts.length?' 다른 뜻이면 아래를 누르세요.':'');
+  return{src:text,text:main.text,kana:'',pron:main.roman?romajiToHangul(main.roman):'',roman:main.roman||'',note,alts,engine:'free'};
 }
 /* 무료 엔진에서 다른 뜻을 골랐을 때 그 일본어의 읽기 */
 async function freeReading(ja){try{const r=await translate(ja,'ja','ko');return r.srcRoman}catch(e){return ''}}
