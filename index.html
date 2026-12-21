@@ -116,7 +116,7 @@ img.prev{display:block;max-width:100%;max-height:240px;margin:12px auto 0;border
 </section>
 
 <section id="p-cam" hidden>
-  <p class="lead">사진 속 일본어 글자를 지우고 그 자리에 한국어 번역을 덮어 씁니다. AI 엔진이면 Claude가 사진을 직접 읽고, 무료 엔진이면 휴대폰에서 글자를 인식합니다(처음 한 번은 데이터를 받느라 오래 걸림).</p>
+  <p class="lead">사진 속 일본어 글자를 지우고 그 자리에 한국어 번역을 덮어 씁니다. AI 엔진이면 Claude가 사진을 직접 읽고, 무료 엔진이면 휴대폰에서 글자를 인식합니다(처음 한 번은 인식 모델 약 31MB를 받으므로 와이파이에서 하는 것이 좋습니다. 그다음부터는 휴대폰에 보관된 것을 씁니다).</p>
   <div class="row">
     <label class="btn">📷 사진 찍기<input id="camIn" type="file" accept="image/*" capture="environment" hidden></label>
     <label class="btn alt">앨범에서 고르기<input id="galIn" type="file" accept="image/*" hidden></label>
@@ -294,9 +294,16 @@ async function smart(text,sl,tl){
   }
   return freeT(text,sl,tl);
 }
+/* 무료 번역이 자주 틀리는 메뉴·간판 낱말(일본어 → 한국어)은 미리 한국어로 바꿔서 번역 */
+const JA_GLOSS=[['お品書き','메뉴'],['品書き','메뉴'],['大盛り','곱빼기'],['大盛','곱빼기'],['並盛り','보통 양'],['並盛','보통 양'],['特盛','특대'],
+  ['税込','세금 포함'],['税抜','세금 별도'],['券売機','식권 발매기'],['食券','식권'],['替え玉','면 추가'],['お冷','찬물'],['おしぼり','물수건'],
+  ['唐揚げ','가라아게(닭튀김)'],['唐揚','가라아게(닭튀김)'],['つけ麺','츠케멘'],['写真はイメージです','사진은 연출된 이미지입니다'],
+  ['お手洗い','화장실'],['御手洗','화장실'],['営業中','영업 중'],['準備中','준비 중'],['定休日','정기 휴일'],['お会計','계산'],['会計','계산'],
+  ['お持ち帰り','포장'],['持ち帰り','포장'],['店内','매장 안'],['禁煙','금연'],['喫煙所','흡연 구역'],['押す','미세요'],['引く','당기세요'],['非常口','비상구']];
+function jaGloss(t){for(const[j,k]of JA_GLOSS)t=t.split(j).join(k);return t}
 async function freeT(text,sl,tl){
   if(sl==='ko'&&tl==='ja'){const h=await homoT(text);if(h)return h}
-  const r=await translate(text,sl,tl);
+  const r=await translate(sl==='ja'?jaGloss(text):text,sl,tl);
   return{src:text,text:r.text,kana:'',pron:tl==='ja'&&r.roman?romajiToHangul(r.roman):'',roman:tl==='ja'?r.roman:'',note:'',
     alts:r.alts.map(a=>({text:a.text,meaning:a.meaning})),engine:'free'};
 }
@@ -567,18 +574,76 @@ function mergeRegions(rs){
     else out.push({...r})}
   return out;
 }
+/* 휴대폰 안 글자 인식 1순위: PaddleOCR(일본어 모델, 사진·기울어진 글자·세로 글자에 강함). 실패하면 Tesseract로 */
+const PADDLE_BASE='https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/';
+const PADDLE_M={det:'PP-OCRv6_small_det',rec:'PP-OCRv6_small_rec'};
+let paddleP=null;
+/* 모델 파일(약 31MB)은 한 번 받으면 휴대폰에 보관해 다음부터 바로 사용 */
+async function cachedModel(name,onProg){
+  const u=PADDLE_BASE+name+'_onnx_infer.tar';
+  let cache=null;try{cache=await caches.open('jk-ocr-v1')}catch(e){}
+  let res=cache&&await cache.match(u);
+  if(!res){
+    const r=await fetch(u);if(!r.ok)throw new Error('인식 모델을 받지 못했습니다');
+    const total=+r.headers.get('content-length')||0,rd=r.body.getReader(),chunks=[];let got=0;
+    for(;;){const{done,value}=await rd.read();if(done)break;chunks.push(value);got+=value.length;onProg(got,total)}
+    const blob=new Blob(chunks);res=new Response(blob);
+    if(cache)try{await cache.put(u,new Response(blob))}catch(e){}
+  }
+  return URL.createObjectURL(await res.blob());
+}
+function loadPaddle(){
+  return paddleP||(paddleP=(async()=>{
+    const prog={det:[0,0],rec:[0,0]};
+    const show=()=>{const g=prog.det[0]+prog.rec[0],t=(prog.det[1]+prog.rec[1])||1;if(g){st('camSt',`글자 인식 모델 받는 중… ${(g/1048576).toFixed(0)}/${(t/1048576).toFixed(0)}MB (처음 한 번만)`);$('barI').style.width=Math.round(g/t*100)+'%'}};
+    const [mod,det,rec]=await Promise.all([
+      import('https://esm.sh/@paddleocr/paddleocr-js@0.4.2?deps=onnxruntime-web@1.24.3'),
+      cachedModel(PADDLE_M.det,(g,t)=>{prog.det=[g,t];show()}),
+      cachedModel(PADDLE_M.rec,(g,t)=>{prog.rec=[g,t];show()})]);
+    st('camSt','글자 인식 준비 중…');
+    return mod.PaddleOCR.create({textDetectionModelName:PADDLE_M.det,textDetectionModelAsset:{url:det},
+      textRecognitionModelName:PADDLE_M.rec,textRecognitionModelAsset:{url:rec},
+      ortOptions:{backend:'wasm',wasmPaths:'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.3/dist/',numThreads:1}});
+  })().catch(e=>{paddleP=null;throw e}));
+}
+function withTimeout(p,ms,msg){return Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error(msg)),ms))])}
+/* 인식 결과의 네 꼭짓점 → 기울어진 상자(중심 기준 회전) */
+function polyRegion(poly,text){
+  const d=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);const[tl,tr,br,bl]=poly;
+  const w=(d(tl,tr)+d(bl,br))/2,h=(d(tl,bl)+d(tr,br))/2;
+  let ang=Math.atan2(tr[1]-tl[1],tr[0]-tl[0]);if(Math.abs(ang)<.03)ang=0;
+  const cx=poly.reduce((s,p)=>s+p[0],0)/4,cy=poly.reduce((s,p)=>s+p[1],0)/4;
+  return{x:cx-w/2,y:cy-h/2,w,h,ang,ja:text,vertical:h>w*1.5&&[...text].length>=2};
+}
+async function paddleLines(c){
+  const ocr=await withTimeout(loadPaddle(),240000,'글자 인식 모델을 받는 데 너무 오래 걸립니다');
+  st('camSt','글자 읽는 중…');$('barI').style.width='100%';await new Promise(r=>setTimeout(r,30));
+  const[res]=await ocr.predict(c);
+  return res.items.map(it=>({t:(it.text||'').trim(),s:it.score,poly:it.poly}))
+    .filter(it=>JPC.test(it.t)&&it.s>=.6&&!([...it.t].length<2&&it.s<.85))
+    .map(it=>polyRegion(it.poly,it.t));
+}
+async function tessLines(c){
+  await loadTess();const{o,k}=ocrCanvas(c);const res=await ocr(o);return mergeRegions(pickLines(res.data,k));
+}
 async function freeOverlay(c){
-  st('camSt','글자 인식 준비 중… (처음에는 데이터를 받느라 1분 가까이 걸릴 수 있음)');await loadTess();$('bar').hidden=false;$('barI').style.width='0%';
-  const{o,k}=ocrCanvas(c);
-  const res=await ocr(o);
+  st('camSt','글자 인식 준비 중…');$('bar').hidden=false;$('barI').style.width='0%';
+  let lines;
+  try{lines=await paddleLines(c)}
+  catch(e){st('camSt','기본 인식기 실패 — 보조 인식기로 다시 시도합니다…');$('barI').style.width='0%';lines=await tessLines(c)}
   $('bar').hidden=true;
-  const lines=mergeRegions(pickLines(res.data,k));
   if(!lines.length)return[];
   st('camSt','번역 중…');
+  /* 한 번에 번역(줄 수가 맞아야 함) → 실패하면 한 번 더 → 그래도 안 되면 한 줄씩 차례로 */
   let tr=null;
-  try{const r=await translate(lines.map(l=>l.ja).join('\n'),'ja','ko');const parts=r.text.split('\n');if(parts.length===lines.length)tr=parts}catch(e){}
-  if(!tr)tr=await Promise.all(lines.map(l=>translate(l.ja,'ja','ko').then(r=>r.text).catch(()=>'')));
-  return lines.map((l,i)=>({...l,ko:(tr[i]||'').trim(),vertical:false})).filter(r=>r.ko);
+  for(let k=0;k<2&&!tr;k++){
+    try{const r=await translate(lines.map(l=>jaGloss(l.ja)).join('\n'),'ja','ko');const parts=r.text.split('\n');if(parts.length===lines.length)tr=parts}catch(e){}
+    if(!tr&&k===0)await new Promise(r=>setTimeout(r,800));
+  }
+  if(!tr){tr=[];for(const l of lines)tr.push(await translate(jaGloss(l.ja),'ja','ko').then(r=>r.text).catch(()=>''))}
+  const out=lines.map((l,i)=>({vertical:false,...l,ko:(tr[i]||'').trim()})).filter(r=>r.ko);
+  if(!out.length)throw new Error('글자는 읽었지만 번역 서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요. (읽은 글자: '+lines.map(l=>l.ja).join(' / ').slice(0,80)+')');
+  return out;
 }
 
 /* 덮어쓰기 그리기 */
@@ -616,23 +681,32 @@ function wrap(ctx,text,maxW){
   }
   if(cur.trim())out.push(cur.trim());return out;
 }
+/* 상자 하나를 똑바로 세운 작은 그림으로 잘라 색을 읽음(기울어진 글자도 정확히) */
+function frameColors(c,r){
+  const a=r.ang||0,cx=r.x+r.w/2,cy=r.y+r.h/2,p=Math.max(3,Math.round(Math.min(r.w,r.h)*.1));
+  const W=Math.max(1,Math.ceil(r.w+2*p)),H=Math.max(1,Math.ceil(r.h+2*p)),t=document.createElement('canvas');t.width=W;t.height=H;
+  const tc=t.getContext('2d',{willReadFrequently:true});tc.translate(W/2,H/2);tc.rotate(-a);tc.drawImage(c,-cx,-cy);tc.setTransform(1,0,0,1,0,0);
+  const s=sampleColors(tc,{x:p,y:p,w:r.w,h:r.h},W,H);
+  return{bg:s.bg,fg:s.fg,box:[s.box[0]-W/2,s.box[1]-H/2,s.box[2],s.box[3]],a,cx,cy};
+}
 function drawOverlay(c,regions){
-  const ctx=c.getContext('2d',{willReadFrequently:true}),W=c.width,H=c.height;
-  const cols=regions.map(r=>sampleColors(ctx,r,W,H)); /* 지우기 전에 모든 색을 먼저 읽음 */
-  regions.forEach((r,i)=>{const{bg,box}=cols[i];ctx.fillStyle=`rgb(${bg})`;ctx.fillRect(...box)});
-  regions.forEach((r,i)=>{
-    const{fg}=cols[i];ctx.fillStyle=`rgb(${fg})`;ctx.textBaseline='middle';ctx.textAlign='center';
-    const text=r.ko.trim();
+  const ctx=c.getContext('2d',{willReadFrequently:true});
+  const cols=regions.map(r=>frameColors(c,r)); /* 지우기 전에 모든 색을 먼저 읽음 */
+  const inFrame=(f,fn)=>{ctx.save();ctx.translate(f.cx,f.cy);ctx.rotate(f.a);fn();ctx.restore()};
+  cols.forEach(f=>inFrame(f,()=>{ctx.fillStyle=`rgb(${f.bg})`;ctx.fillRect(...f.box)}));
+  regions.forEach((r,i)=>{const f=cols[i];inFrame(f,()=>{
+    ctx.fillStyle=`rgb(${f.fg})`;ctx.textBaseline='middle';ctx.textAlign='center';
+    const text=r.ko.trim(),x0=-r.w/2,y0=-r.h/2;
     if(r.vertical&&r.h>r.w*1.5){
       const chars=[...text.replace(/\s+/g,'')];let fs=Math.min(r.w*.9,r.h/chars.length*.95);fs=Math.max(fs,8);
-      ctx.font=`700 ${fs}px ${FONT}`;const step=Math.min(fs*1.05,r.h/chars.length);const top=r.y+(r.h-step*chars.length)/2+step/2;
-      chars.forEach((ch,k)=>ctx.fillText(ch,r.x+r.w/2,top+k*step));return;
+      ctx.font=`700 ${fs}px ${FONT}`;const step=Math.min(fs*1.05,r.h/chars.length);const top=y0+(r.h-step*chars.length)/2+step/2;
+      chars.forEach((ch,k)=>ctx.fillText(ch,0,top+k*step));return;
     }
     let fs=Math.min(r.h*.9,120),lines=[text];
     for(;fs>=7;fs-=Math.max(1,fs*.06)){ctx.font=`700 ${fs}px ${FONT}`;lines=wrap(ctx,text,r.w*.98);if(lines.length*fs*1.15<=r.h*1.05)break}
-    ctx.font=`700 ${fs}px ${FONT}`;const lh=fs*1.15,top=r.y+r.h/2-(lines.length-1)*lh/2;
-    lines.forEach((ln,k)=>ctx.fillText(ln,r.x+r.w/2,top+k*lh,r.w*1.02));
-  });
+    ctx.font=`700 ${fs}px ${FONT}`;const lh=fs*1.15,top=-(lines.length-1)*lh/2;
+    lines.forEach((ln,k)=>ctx.fillText(ln,0,top+k*lh,r.w*1.02));
+  })});
 }
 
 async function onPhoto(e){
@@ -649,7 +723,7 @@ async function onPhoto(e){
       }catch(err){st('camSt','AI 판독 실패 — 휴대폰 글자 인식으로 다시 시도합니다. ('+err.message+')',true);regions=null}
     }
     if(!regions){
-      c=await loadCanvas(url,(w,h)=>{const s=Math.min(1,2000/Math.max(w,h));return[Math.round(w*s),Math.round(h*s)]});
+      c=await loadCanvas(url,(w,h)=>{const s=Math.min(1,1600/Math.max(w,h));return[Math.round(w*s),Math.round(h*s)]});
       regions=await freeOverlay(c);used='free';
     }
     if(!regions.length){$('bar').hidden=true;st('camSt','사진에서 일본어 글자를 찾지 못했습니다.',true);$('prev').src=url;$('prev').hidden=false;return}
